@@ -1,7 +1,7 @@
 import { getDb } from './mongodb.ts'
 import { DAY_NAMES, type CategoryName, type DayName, type EventDoc } from './models.ts'
 import { normalizeEvents, resolveDay } from './resolver.ts'
-import { addDays, weekdayOf } from './schedule-time.ts'
+import { addDays, minutesOf, weekdayOf } from './schedule-time.ts'
 import { planFloor, progressSummary, timezoneFor } from './schedule-service.ts'
 import { todayIn } from './timezone.ts'
 
@@ -9,9 +9,9 @@ import { todayIn } from './timezone.ts'
  * What the account keeps, and what slips — read from its own history.
  *
  * Every count here is deterministic arithmetic over rows the app already
- * stores: an event's resolved occurrences on days that are over, and the
- * completions against them. No model, no guesswork, and no number that cannot
- * be traced back to a tick the person made themselves.
+ * stores: elapsed event occurrences and the completions against them. No
+ * model, no guesswork, and no number that cannot be traced back to a tick the
+ * person made themselves.
  */
 
 const EVENTS = 'events'
@@ -38,7 +38,7 @@ export type InsightItem = {
   eventId: string
   title: string
   category: CategoryName
-  /** Days it was scheduled on, excluding today. */
+  /** Elapsed days it was scheduled on. */
   occurred: number
   /** Of those, how many were ticked. */
   done: number
@@ -49,7 +49,7 @@ export type InsightItem = {
 /** How the account did on one weekday, across the window. */
 export type WeekdayStat = {
   day: DayName
-  /** Block-occurrences that fell on this weekday, on days already over. */
+  /** Block-occurrences that fell on this weekday and have elapsed. */
   scheduled: number
   done: number
   /** `done / scheduled`, from 0 to 1 (`0` when nothing was scheduled). */
@@ -75,10 +75,19 @@ export type Insights = {
   tracked: number
 }
 
-export async function getInsights(ownerId: string): Promise<Insights> {
+export async function getInsights(ownerId: string, now = new Date()): Promise<Insights> {
   const db = await getDb()
   const timezone = await timezoneFor(ownerId)
-  const today = todayIn(timezone)
+  const today = todayIn(timezone, now)
+  const timeParts = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now)
+  const currentMinute =
+    Number(timeParts.find((part) => part.type === 'hour')?.value ?? 0) * 60 +
+    Number(timeParts.find((part) => part.type === 'minute')?.value ?? 0)
 
   const events: EventDoc[] = normalizeEvents(
     (await db.collection(EVENTS).find({ ownerId }).toArray()) as any
@@ -90,15 +99,22 @@ export async function getInsights(ownerId: string): Promise<Insights> {
   let from = addDays(today, -INSIGHT_DAYS)
   if (floor && floor > from) from = floor
 
-  // When each event came round, on a day that is already over. Today is left
-  // out because it is still open, and a partial day reads as a miss.
+  // Record every occurrence on a past day, then add today's blocks only after
+  // their scheduled end. Future and in-progress blocks aren't misses.
   const scheduled = new Map<string, { title: string; category: CategoryName; dates: Set<string> }>()
   // The same walk, folded by weekday — how the account does on Mondays, and so on.
   const byWeekday = new Map<DayName, { scheduled: number; done: number }>(
     DAY_NAMES.map((day) => [day, { scheduled: 0, done: 0 }])
   )
-  for (let date = from; date < today; date = addDays(date, 1)) {
+  const addOccurrences = (date: string, elapsedOnly: boolean) => {
     for (const block of resolveDay(events, date)) {
+      if (elapsedOnly) {
+        const start = minutesOf(block.start)
+        const end = minutesOf(block.end)
+        const endOfOccurrence = end < start ? end + 1440 : end
+        if (endOfOccurrence > currentMinute) continue
+      }
+
       byWeekday.get(weekdayOf(date))!.scheduled += 1
       const entry = scheduled.get(block.eventId)
       if (entry) entry.dates.add(date)
@@ -110,21 +126,25 @@ export async function getInsights(ownerId: string): Promise<Insights> {
         })
     }
   }
+  for (let date = from; date < today; date = addDays(date, 1)) {
+    addOccurrences(date, false)
+  }
+  addOccurrences(today, true)
 
   const rows = await db
     .collection(COMPLETIONS)
-    .find({ ownerId, date: { $gte: from, $lt: today } })
+    .find({ ownerId, date: { $gte: from, $lt: addDays(today, 1) } })
     .toArray()
 
   const doneByEvent = new Map<string, number>()
   for (const row of rows) {
     const id = String(row.eventId)
-    doneByEvent.set(id, (doneByEvent.get(id) ?? 0) + 1)
-    // Only a tick on a day the block actually came round counts towards that
-    // weekday, so a stray row can never inflate the picture.
     const date = String(row.date)
     const entry = scheduled.get(id)
-    if (entry?.dates.has(date)) byWeekday.get(weekdayOf(date))!.done += 1
+    // A completion counts only when the event actually occurred on that date.
+    if (!entry?.dates.has(date)) continue
+    doneByEvent.set(id, (doneByEvent.get(id) ?? 0) + 1)
+    byWeekday.get(weekdayOf(date))!.done += 1
   }
 
   const items: InsightItem[] = []

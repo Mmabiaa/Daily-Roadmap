@@ -4,6 +4,7 @@ import { ObjectId, type Db } from 'mongodb'
 
 import { accountFor } from './accounts.ts'
 import { ApiError } from './errors.ts'
+import { getInsights } from './insights.ts'
 import { ensureIndexes, getDb } from './mongodb.ts'
 import { accountKey, ipKey } from './rate-limit-policy.ts'
 import { profileFor, saveProfile } from './profile.ts'
@@ -198,6 +199,27 @@ describe('database-backed behaviour', { skip: skip && 'SKIP_INTEGRATION=1 is set
       assert.equal(done.size, 2)
       assert.equal(done.get(second._id), true)
       assert.equal(done.get(first._id), false)
+    })
+  })
+
+  describe('review stats', () => {
+    it("counts today's completed blocks without counting later blocks", async () => {
+      const completed = await createEvent(
+        owner,
+        weekly({ title: 'Completed', start: '09:00', end: '10:00' })
+      )
+      await createEvent(owner, weekly({ title: 'Later', start: '11:00', end: '12:00' }))
+      await setCompletion(owner, { date: MONDAY, eventId: completed._id, done: true })
+
+      const stats = await getInsights(owner, new Date('2026-10-19T10:30:00Z'))
+
+      assert.deepEqual(stats.totals, { scheduled: 1, done: 1, rate: 1 })
+      assert.deepEqual(stats.weekdays[0], {
+        day: 'Mon',
+        scheduled: 1,
+        done: 1,
+        rate: 1,
+      })
     })
   })
 
