@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { days, type Category, type Day } from '@/lib/schedule'
-import type { Kind, Profile, Repeat, Rules } from '@/lib/models'
+import type { Kind, Profile, Repeat } from '@/lib/models'
 import { dayFocus, lowEnergyRun } from '@/lib/preferences'
 import {
     dayStatus,
@@ -16,7 +16,6 @@ import { haptic } from '@/lib/utils'
 
 import { BottomNav } from './BottomNav'
 import { FocusMode } from './FocusMode'
-import { Guide } from './Guide'
 import { Review } from './Review'
 import { Settings } from './Settings'
 import { TodayView } from './TodayView'
@@ -27,7 +26,7 @@ import { Confetti } from './Confetti'
 import FloatingActionButton from './FloatingActionButton'
 import EventFormModal, { type EditTarget } from './EventFormModal'
 
-type View = 'today' | 'week' | 'review' | 'guide' | 'settings'
+type View = 'today' | 'week' | 'review' | 'settings'
 
 type EnergyLevel = 'low' | 'okay' | 'high'
 
@@ -108,9 +107,9 @@ export function AppShell() {
     const [timerRunning, setTimerRunning] = useState(false)
     const [toast, setToast] = useState<{ message: string; tone?: 'success' | 'info' } | null>(null)
     const [celebrate, setCelebrate] = useState(false)
-    // The account's own choices — wake/sleep, its goals, its guardrails and the
-    // reminder rule. Loaded alongside the schedule; the Settings and Guide
-    // screens read it, and reminders follow it.
+    // The account's own choices — wake/sleep, its goals and the reminder rule.
+    // Loaded alongside the schedule; the Settings screen reads it, and
+    // reminders follow it.
     const [profile, setProfile] = useState<Profile | null>(null)
     // The resolved week comes from the server, so which day is "today", which
     // blocks a date shows and which are ticked are all decided there, not by the
@@ -158,8 +157,8 @@ export function AppShell() {
         loadSchedule()
     }, [loadSchedule])
 
-    // The account's own settings. A failure only means the Settings and Guide
-    // tabs have nothing to show yet — the plan itself is unaffected.
+    // The account's own settings. A failure only means the Settings tab has
+    // nothing to show yet — the plan itself is unaffected.
     useEffect(() => {
         let cancelled = false
         ;(async () => {
@@ -335,21 +334,6 @@ export function AppShell() {
     const energyToday = todayDate ? energy[todayDate] ?? null : null
     const lowRun = todayDate ? lowEnergyRun(energy, todayDate) : 0
 
-    // Hours of classes and study across the whole week — the "too full" signal.
-    const weekLoad = (week?.days ?? []).reduce(
-        (total, d) =>
-            total +
-            d.blocks.reduce(
-                (sum, b) =>
-                    sum +
-                    (b.category === 'class' || b.category === 'study'
-                        ? durationMinutes(b.start, b.end)
-                        : 0),
-                0
-            ),
-        0
-    ) / 60
-
     // A nudge before the next block starts, following the account's own lead
     // time. Shown once per block; nothing is sent to a push service.
     useEffect(() => {
@@ -424,20 +408,6 @@ export function AppShell() {
     }
 
     const handleProfile = useCallback((next: Profile) => setProfile(next), [])
-
-    /** The Guide's edit: save the account's own rules, keep them on screen. */
-    const handleRules = useCallback(async (rules: Rules) => {
-        try {
-            const res = await fetch('/api/profile', {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ rules }),
-            })
-            if (res.ok) setProfile(await res.json())
-        } catch {
-            /* keep what is on screen; the next edit tries again */
-        }
-    }, [])
 
     const markEnergy = (level: EnergyLevel) => {
         if (!todayDate) return
@@ -557,7 +527,6 @@ export function AppShell() {
                             energyToday={energyToday}
                             onEnergy={markEnergy}
                             lowRun={lowRun}
-                            weekLoad={weekLoad}
                             mounted={mounted}
                         />
                     ) : (
@@ -580,16 +549,7 @@ export function AppShell() {
                         />
                     ))}
 
-                {view === 'review' && (
-                    <Review
-                        reviews={reviews}
-                        setReviews={setReviews}
-                        onSaved={() => setToast({ message: 'Saved to your account', tone: 'success' })}
-                    />
-                )}
-                {view === 'guide' && profile && (
-                    <Guide rules={profile.rules} onRules={handleRules} profile={profile} />
-                )}
+                {view === 'review' && <Review />}
                 {view === 'settings' && profile && (
                     <Settings
                         profile={profile}

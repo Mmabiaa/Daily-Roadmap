@@ -1,11 +1,9 @@
 'use client'
 
-import { Check, ThumbsUp, TriangleAlert } from 'lucide-react'
+import { CalendarDays, ThumbsUp, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-import { categoryMeta, type Category } from '@/lib/schedule'
-
-type Reviews = Record<string, string[]>
+import { categoryMeta, type Category, type Day } from '@/lib/schedule'
 
 /** One block's record, as `GET /api/insights` counts it. */
 type Insight = {
@@ -17,32 +15,47 @@ type Insight = {
     rate: number
 }
 
+/** How the account did on one weekday across the window. */
+type WeekdayStat = {
+    day: Day
+    scheduled: number
+    done: number
+    rate: number
+}
+
 type Insights = {
+    timezone: string
+    today: string
+    windowDays: number
     streak: number
     comebacks: number
+    /** The window's overall tally — every block occurrence, and the ticks on it. */
+    totals: { scheduled: number; done: number; rate: number }
+    weekdays: WeekdayStat[]
     strengths: Insight[]
     slips: Insight[]
     tracked: number
 }
 
-type Props = {
-    reviews: Reviews
-    setReviews: React.Dispatch<React.SetStateAction<Reviews>>
-    onSaved?: () => void
+/** A weekday needs this many occurrences before it is worth calling a habit. */
+const JUDGEABLE = 2
+
+/** `0.42` → `42`. */
+const pct = (rate: number) => Math.round(rate * 100)
+
+const dayNames: Record<Day, string> = {
+    Mon: 'Mondays',
+    Tue: 'Tuesdays',
+    Wed: 'Wednesdays',
+    Thu: 'Thursdays',
+    Fri: 'Fridays',
+    Sat: 'Saturdays',
+    Sun: 'Sundays',
 }
 
-const prompts = [
-    'Where was I honest with myself?',
-    'Who did I check on?',
-    'What do I adjust next week?',
-]
-
-export function Review({ reviews, setReviews, onSaved }: Props) {
-    const date = new Date().toISOString().slice(0, 10)
-    const values = reviews[date] || ['', '', '']
-    const [dirty, setDirty] = useState(false)
-    // What the account's own history says. Loaded once, and only read — a
-    // failure here leaves the prompts below working as before.
+export function Review() {
+    // What the account's own history says. Loaded once, and only read — every
+    // figure below is counted from the ticks the person made themselves.
     const [insights, setInsights] = useState<Insights | null>(null)
 
     useEffect(() => {
@@ -54,7 +67,7 @@ export function Review({ reviews, setReviews, onSaved }: Props) {
                 const data: Insights = await res.json()
                 if (!cancelled) setInsights(data)
             } catch {
-                /* offline — the prompts still work */
+                /* offline — the page simply has nothing to show yet */
             }
         })()
         return () => {
@@ -62,16 +75,11 @@ export function Review({ reviews, setReviews, onSaved }: Props) {
         }
     }, [])
 
-    useEffect(() => {
-        if (!dirty) return
-        const id = setTimeout(() => {
-            onSaved?.()
-            setDirty(false)
-        }, 900)
-        return () => clearTimeout(id)
-    }, [dirty, onSaved])
-
-    const hasAny = values.some((v) => v.trim().length > 0)
+    // The days worth talking about: enough history to mean something, and the
+    // best / weakest of them. One day alone is not a pattern, so it stays quiet.
+    const judged = (insights?.weekdays ?? []).filter((day) => day.scheduled >= JUDGEABLE)
+    const best = judged.length > 1 ? judged.reduce((a, b) => (b.rate > a.rate ? b : a)) : null
+    const worst = judged.length > 1 ? judged.reduce((a, b) => (b.rate < a.rate ? b : a)) : null
 
     /** One block, with how often it was kept as a bar in its own colour. */
     const rows = (items: Insight[]) => (
@@ -90,12 +98,15 @@ export function Review({ reviews, setReviews, onSaved }: Props) {
                             { '--bar': `var(${categoryMeta[item.category].color})` } as React.CSSProperties
                         }
                     >
-                        <span style={{ width: `${Math.round(item.rate * 100)}%` }} />
+                        <span style={{ width: `${pct(item.rate)}%` }} />
                     </div>
                 </div>
             ))}
         </div>
     )
+
+    // Nothing has come round yet — a fresh plan has no history to show.
+    const early = insights && insights.totals.scheduled === 0
 
     return (
         <main className="content review-page">
@@ -107,13 +118,31 @@ export function Review({ reviews, setReviews, onSaved }: Props) {
                         day: 'numeric',
                     }).format(new Date())}
                 </p>
-                <h2>Make space for the truth.</h2>
-                <p>Three honest answers are enough. This is not a performance review.</p>
+                <h2>Your progress, counted.</h2>
+                <p>
+                    Every figure comes from the ticks you made over the last{' '}
+                    {insights?.windowDays ?? 42} days — nothing estimated.
+                </p>
             </section>
 
-            {insights && insights.tracked > 0 ? (
+            {!insights && <p className="review-hint">Gathering your numbers…</p>}
+
+            {insights && early && (
+                <p className="review-hint">
+                    Tick a few blocks for a week and this page fills with your numbers.
+                </p>
+            )}
+
+            {insights && !early && (
                 <>
-                    <section className="review-stats">
+                    <section className="review-stats" aria-label="Completion statistics">
+                        <div className="review-stat-wide">
+                            <span>Completion rate</span>
+                            <strong>{pct(insights.totals.rate)}%</strong>
+                            <small>
+                                {insights.totals.done} of {insights.totals.scheduled} blocks kept
+                            </small>
+                        </div>
                         <div>
                             <span>Streak</span>
                             <strong>{insights.streak}</strong>
@@ -122,10 +151,47 @@ export function Review({ reviews, setReviews, onSaved }: Props) {
                             <span>Comebacks</span>
                             <strong>{insights.comebacks}</strong>
                         </div>
+                        {best && (
+                            <div>
+                                <span>Strongest day</span>
+                                <strong>{dayNames[best.day]}</strong>
+                            </div>
+                        )}
+                        {best && worst && worst.rate < best.rate && (
+                            <div>
+                                <span>Toughest day</span>
+                                <strong>{dayNames[worst.day]}</strong>
+                            </div>
+                        )}
+                    </section>
+
+                    <section className="review-card">
+                        <h3>
+                            <CalendarDays /> Your week, day by day
+                        </h3>
+                        <div className="weekday-list">
+                            {insights.weekdays.map((day) => (
+                                <div className="weekday-row" key={day.day}>
+                                    <span className="weekday-name">{day.day}</span>
+                                    <div className="weekday-bar">
+                                        <span style={{ width: `${pct(day.rate)}%` }} />
+                                    </div>
+                                    <span className="weekday-count">
+                                        {day.scheduled > 0
+                                            ? `${day.done}/${day.scheduled}`
+                                            : '—'}
+                                    </span>
+                                </div>
+                            ))}
+                        </div>
+                        <p className="review-foot">
+                            Last {insights.windowDays} days · {insights.tracked}{' '}
+                            {insights.tracked === 1 ? 'block' : 'blocks'} tracked
+                        </p>
                     </section>
 
                     {insights.strengths.length > 0 && (
-                        <section className="guide-card">
+                        <section className="review-card">
                             <h3>
                                 <ThumbsUp /> What you keep
                             </h3>
@@ -134,7 +200,7 @@ export function Review({ reviews, setReviews, onSaved }: Props) {
                     )}
 
                     {insights.slips.length > 0 && (
-                        <section className="guide-card">
+                        <section className="review-card">
                             <h3>
                                 <TriangleAlert /> What slips
                             </h3>
@@ -142,37 +208,7 @@ export function Review({ reviews, setReviews, onSaved }: Props) {
                         </section>
                     )}
                 </>
-            ) : insights ? (
-                <p className="review-hint">
-                    Tick a few blocks for a week and this page will show what you keep and what
-                    slips.
-                </p>
-            ) : null}
-
-            <div className="prompt-list">
-                {prompts.map((p, i) => (
-                    <label key={p}>
-                        <span>{p}</span>
-                        <textarea
-                            value={values[i]}
-                            onChange={(e) => {
-                                setDirty(true)
-                                setReviews((v) => ({
-                                    ...v,
-                                    [date]: values.map((x, j) => (j === i ? e.target.value : x)),
-                                }))
-                            }}
-                            placeholder="Write a few words…"
-                            rows={3}
-                        />
-                    </label>
-                ))}
-            </div>
-
-            <p className={`saved-note ${hasAny ? 'is-active' : ''}`}>
-                <Check aria-hidden="true" />
-                {hasAny ? 'Saved to your account' : 'Your notes are saved to your account'}
-            </p>
+            )}
         </main>
     )
 }

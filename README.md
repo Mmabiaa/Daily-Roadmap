@@ -10,10 +10,13 @@ and every tick is private to the account that created it.
 ![Screenshot](/public/screenshot.png)
 
 
-- **Today** — the day's blocks, live progress ring, and the current/next block.
+- **Today** — the block happening now plus the next two, a live progress ring, and a
+  done / to-go tally for the day.
 - **Week** — a seven-day overview with per-day completion.
-- **Review** — weekly reflection answers and a daily energy check-in.
-- **Guide** — phone rules, study-block format, and the "minimum day" checklist.
+- **Review** — completion rate, streak, the days you usually show up, what you keep
+  and what slips, then three weekly reflection prompts.
+- **Timetable import** — paste your timetable, or upload a photo or PDF of it and let
+  the AI read the classes out for you (students only).
 - **Focus mode** — a distraction-free timer for a single block.
 - **App-like UX** — installable PWA, dark mode, hidden scrollbars, offline shell.
 
@@ -50,12 +53,14 @@ MongoDB per user, and events never cross between accounts.
 ### Prerequisites
 
 - Node.js 20+
-- A MongoDB **replica set**. MongoDB Atlas gives you one by default; a local
-  `mongod` needs a small config change (below). A *standalone* deployment will
-  not work: every multi-document write goes through `withTransaction`, and
-  MongoDB only offers transactions on a replica set member or a mongos.
+- MongoDB. A **standalone** `mongod` runs the app: the schedule's multi-document
+  writes fall back to a plain write, with a one-time warning, when transactions are
+  unavailable. Point `MONGODB_URI` at a **replica set** — MongoDB Atlas gives you one
+  by default — to have those writes run as a single atomic transaction, which is what
+  MongoDB offers only on a replica set member or a mongos.
 
-To turn a local MongoDB into a single-node set, add this to `mongod.cfg`:
+A local `mongod` can be turned into a single-node set when you want that atomicity.
+Add this to `mongod.cfg`:
 
 ```yaml
 replication:
@@ -67,9 +72,9 @@ mongod binds only to `127.0.0.1`, name the member explicitly so it matches how
 you connect — `rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }] })`.
 Existing data is kept. Then point `MONGODB_URI` at that member.
 
-The app checks this once per process and refuses to start a transaction with a
-message naming the problem, rather than passing on the driver's misleading
-`retryWrites=false` suggestion.
+The app checks the deployment once per process (`supportsTransactions`) and warns
+plainly the first time a write falls back, rather than passing on the driver's
+misleading `retryWrites=false` suggestion.
 
 ### 1. Install
 
@@ -87,7 +92,7 @@ cp .env.example .env.local
 
 | Variable         | Required | Description                                             |
 | ---------------- | -------- | ------------------------------------------------------- |
-| `MONGODB_URI`    | yes      | MongoDB connection string. Must point at a replica set — see Prerequisites. |
+| `MONGODB_URI`    | yes      | MongoDB connection string. A standalone works; a replica set makes the schedule's writes atomic — see Prerequisites. |
 | `JWT_SECRET`     | yes      | Secret used to sign auth tokens. Use a long random value.|
 | `ADMIN_USERNAME` | no       | Username for the first user created by `/api/seed`.     |
 | `ADMIN_PIN`      | to seed  | **6–8 digit** PIN for that first user. The seed refuses to run without it, so the account is never created with a default PIN. |
@@ -101,6 +106,8 @@ cp .env.example .env.local
 | `SMTP_USER`      | for resets | SMTP username.                                        |
 | `SMTP_PASS`      | for resets | SMTP password / Gmail App Password.                   |
 | `SMTP_FROM`      | no       | From header. Defaults to `SMTP_USER`.                   |
+| `GEMINI_API_KEY` | for uploads | Google AI Studio key, used to read an uploaded timetable photo/PDF. Without it the upload answers `503` and pasted timetables still work. Free key: <https://aistudio.google.com/apikey>. |
+| `GEMINI_MODEL`   | no       | Optional. Overrides the model the timetable reader uses (default `gemini-2.5-flash`). |
 
 Without the `SMTP_*` variables the app still runs; `/api/auth/forgot-pin`
 returns `503` so the failure is explicit rather than silent.
@@ -276,8 +283,9 @@ public/           Icons, manifest and service worker
 ## Deployment (Vercel)
 
 1. Add `MONGODB_URI`, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PIN` (6–8 digits),
-   `ADMIN_EMAIL`, `ADMIN_TIMEZONE`, `SEED_SECRET`, `TRUST_PROXY_HEADERS=true` and
-   the `SMTP_*` variables as project environment variables.
+   `ADMIN_EMAIL`, `ADMIN_TIMEZONE`, `SEED_SECRET`, `TRUST_PROXY_HEADERS=true`, the
+   `SMTP_*` variables, and `GEMINI_API_KEY` if you want the timetable upload, as
+   project environment variables.
 2. Deploy. New or changed environment variables only apply after a fresh
    deployment, so redeploy when you change them.
 3. Seed once with the secret in the header:

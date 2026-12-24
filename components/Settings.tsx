@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
     AtSign,
     Bell,
@@ -10,6 +10,7 @@ import {
     Globe,
     LogOut,
     Mail,
+    Paperclip,
     Share2,
     Sparkles,
     Sun,
@@ -140,10 +141,12 @@ export function Settings({ profile, onProfile, onToast, onSignOut, onImported }:
     const [accountBusy, setAccountBusy] = useState('')
 
     const [table, setTable] = useState('')
+    const [upload, setUpload] = useState<{ name: string; mimeType: string; data: string } | null>(null)
     const [replace, setReplace] = useState(true)
     const [code, setCode] = useState('')
     const [enterCode, setEnterCode] = useState('')
     const [working, setWorking] = useState('')
+    const fileRef = useRef<HTMLInputElement>(null)
 
     // Persist the difference, once the typing pauses.
     useEffect(() => {
@@ -240,14 +243,35 @@ export function Settings({ profile, onProfile, onToast, onSignOut, onImported }:
         })
     }
 
+    /** Read a picked file into base64 so the server can analyse it. */
+    const pickFile = (file: File | undefined) => {
+        if (!file) return
+        const reader = new FileReader()
+        reader.onload = () => {
+            const result = String(reader.result)
+            const comma = result.indexOf(',')
+            setUpload({
+                name: file.name,
+                mimeType: file.type || 'application/octet-stream',
+                data: comma >= 0 ? result.slice(comma + 1) : result,
+            })
+            haptic(6)
+        }
+        reader.readAsDataURL(file)
+    }
+
     const importTimetable = async () => {
-        if (!table.trim() || working) return
+        if ((!table.trim() && !upload) || working) return
         setWorking('table')
         try {
             const res = await fetch('/api/timetable', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ text: table, replace }),
+                body: JSON.stringify({
+                    ...(table.trim() ? { text: table } : {}),
+                    ...(upload ? { file: upload } : {}),
+                    replace,
+                }),
             })
             const data = await res.json().catch(() => ({}))
             if (!res.ok) {
@@ -256,6 +280,7 @@ export function Settings({ profile, onProfile, onToast, onSignOut, onImported }:
             }
             haptic(8)
             setTable('')
+            setUpload(null)
             onToast(`Added ${data.created} classes`, 'success')
         } catch {
             onToast('We could not read that timetable')
@@ -509,91 +534,110 @@ export function Settings({ profile, onProfile, onToast, onSignOut, onImported }:
                         )}
                     </Section>
 
-                    <Section
-                        icon={Upload}
-                        title="Class timetable"
-                        description="Paste your classes, one per line, and we will add them to your week."
-                    >
-                        <label className="st-field">
-                            <span>Your classes</span>
-                            <textarea
-                                value={table}
-                                onChange={(e) => setTable(e.target.value)}
-                                rows={6}
-                                spellCheck={false}
-                                placeholder={'Mon, Wed 08:30-10:00 Data Communication\nTue 13:00-15:00 Networks'}
-                            />
-                        </label>
-                        <Row title="Replace my current classes" hint="Turn off to keep existing classes and add these.">
-                            <Switch
-                                on={replace}
-                                label="Replace my current classes"
-                                onToggle={() => {
-                                    haptic(5)
-                                    setReplace((v) => !v)
-                                }}
-                            />
-                        </Row>
-                        <button
-                            type="button"
-                            className="st-button"
-                            onClick={importTimetable}
-                            disabled={!table.trim() || working === 'table'}
-                        >
-                            {working === 'table' ? 'Reading…' : 'Add these classes'}
-                        </button>
-                    </Section>
-
-                    <Section
-                        icon={Share2}
-                        title="Share with classmates"
-                        description="Classmates get your classes and add their own plans — nobody sees anyone else’s."
-                    >
-                        <div className="st-field">
-                            <span>Your share code</span>
-                            {code ? (
-                                <button type="button" className="st-code" onClick={copyCode}>
-                                    <strong>{code}</strong>
-                                    <small>
-                                        <Copy aria-hidden="true" /> Tap to copy
-                                    </small>
-                                </button>
-                            ) : (
-                                <button
-                                    type="button"
-                                    className="st-button st-button-quiet"
-                                    onClick={makeCode}
-                                    disabled={working === 'share'}
-                                >
-                                    {working === 'share' ? 'Making a code…' : 'Get a share code'}
-                                </button>
-                            )}
-                        </div>
-
-                        <div className="st-field">
-                            <span>Have a code from a classmate?</span>
-                            <div className="st-import">
+                    {draft.persona === 'student' && (
+                        <>
+                            <Section
+                                icon={Upload}
+                                title="Class timetable"
+                                description="Paste your classes or upload your timetable — we add them to your week."
+                            >
+                                <label className="st-field">
+                                    <span>Your classes</span>
+                                    <textarea
+                                        value={table}
+                                        onChange={(e) => setTable(e.target.value)}
+                                        rows={6}
+                                        spellCheck={false}
+                                        placeholder={'Mon, Wed 08:30-10:00 Data Communication\nTue 13:00-15:00 Networks'}
+                                    />
+                                </label>
                                 <input
-                                    value={enterCode}
-                                    onChange={(e) => setEnterCode(e.target.value.toUpperCase())}
-                                    maxLength={6}
-                                    placeholder="ABC123"
-                                    autoCapitalize="characters"
-                                    autoComplete="off"
-                                    spellCheck={false}
-                                    aria-label="Classmate's share code"
+                                    ref={fileRef}
+                                    type="file"
+                                    accept="image/*,.pdf,.txt,.csv"
+                                    hidden
+                                    onChange={(e) => pickFile(e.target.files?.[0])}
                                 />
                                 <button
                                     type="button"
-                                    className="st-button"
-                                    onClick={importFromCode}
-                                    disabled={enterCode.trim().length !== 6 || working === 'import'}
+                                    className="st-button st-button-quiet"
+                                    onClick={() => fileRef.current?.click()}
                                 >
-                                    {working === 'import' ? 'Importing…' : 'Import'}
+                                    <Paperclip aria-hidden="true" />
+                                    {upload ? upload.name : 'Or upload a photo or PDF — we read it for you'}
                                 </button>
-                            </div>
-                        </div>
-                    </Section>
+                                <Row title="Replace my current classes" hint="Turn off to keep existing classes and add these.">
+                                    <Switch
+                                        on={replace}
+                                        label="Replace my current classes"
+                                        onToggle={() => {
+                                            haptic(5)
+                                            setReplace((v) => !v)
+                                        }}
+                                    />
+                                </Row>
+                                <button
+                                    type="button"
+                                    className="st-button"
+                                    onClick={importTimetable}
+                                    disabled={(!table.trim() && !upload) || working === 'table'}
+                                >
+                                    {working === 'table' ? 'Reading…' : 'Add these classes'}
+                                </button>
+                            </Section>
+
+                            <Section
+                                icon={Share2}
+                                title="Share with classmates"
+                                description="Classmates get your classes and add their own plans — nobody sees anyone else’s."
+                            >
+                                <div className="st-field">
+                                    <span>Your share code</span>
+                                    {code ? (
+                                        <button type="button" className="st-code" onClick={copyCode}>
+                                            <strong>{code}</strong>
+                                            <small>
+                                                <Copy aria-hidden="true" /> Tap to copy
+                                            </small>
+                                        </button>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            className="st-button st-button-quiet"
+                                            onClick={makeCode}
+                                            disabled={working === 'share'}
+                                        >
+                                            {working === 'share' ? 'Making a code…' : 'Get a share code'}
+                                        </button>
+                                    )}
+                                </div>
+
+                                <div className="st-field">
+                                    <span>Have a code from a classmate?</span>
+                                    <div className="st-import">
+                                        <input
+                                            value={enterCode}
+                                            onChange={(e) => setEnterCode(e.target.value.toUpperCase())}
+                                            maxLength={6}
+                                            placeholder="ABC123"
+                                            autoCapitalize="characters"
+                                            autoComplete="off"
+                                            spellCheck={false}
+                                            aria-label="Classmate's share code"
+                                        />
+                                        <button
+                                            type="button"
+                                            className="st-button"
+                                            onClick={importFromCode}
+                                            disabled={enterCode.trim().length !== 6 || working === 'import'}
+                                        >
+                                            {working === 'import' ? 'Importing…' : 'Import'}
+                                        </button>
+                                    </div>
+                                </div>
+                            </Section>
+                        </>
+                    )}
                 </div>
             </div>
 

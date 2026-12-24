@@ -14,9 +14,9 @@ import {
   type Source,
 } from './models.ts'
 import getClientPromise, {
-  assertTransactionsSupported,
   ensureIndexes,
   getDb,
+  supportsTransactions,
 } from './mongodb.ts'
 import {
   appliesOn,
@@ -62,19 +62,33 @@ export const MAX_EVENTS = 300
  */
 export const MAX_EXCEPTIONS = 500
 
+/** Says once, per process, that a standalone is running writes non-atomically. */
+let warnedNoTransactions = false
+
 /**
  * Runs `work` in a single transaction, so its writes land together or not at
  * all. Series edits and deletes touch more than one document — an event plus
  * its completions, or an old event plus its replacement — and a half-applied
  * one would leave a tick pointing at a block that no longer exists.
  *
- * The driver retries `work` on a transient error, so it must be safe to repeat:
- * the callbacks here only ever re-run the same writes.
+ * A standalone deployment cannot run transactions. Rather than refusing the
+ * write, it is run without one: a local single-user server has no need for the
+ * all-or-nothing guarantee, and the same callbacks work either way. On a
+ * replica set (production, Atlas) the transaction is still used. The driver
+ * retries `work` on a transient error, so it must be safe to repeat: the
+ * callbacks here only ever re-run the same writes.
  */
-async function withTransaction<T>(work: (session: ClientSession) => Promise<T>): Promise<T> {
-  // Say plainly what is wrong if the deployment cannot run this, rather than
-  // letting the driver's misleading `retryWrites=false` advice through.
-  await assertTransactionsSupported()
+async function withTransaction<T>(work: (session?: ClientSession) => Promise<T>): Promise<T> {
+  if (!(await supportsTransactions())) {
+    if (!warnedNoTransactions) {
+      warnedNoTransactions = true
+      console.warn(
+        'MongoDB is not a replica set: schedule edits run without a transaction, ' +
+          'so a multi-document write is not atomic. Use a replica set to restore it.'
+      )
+    }
+    return work()
+  }
 
   const client = await getClientPromise()
   const session = client.startSession()

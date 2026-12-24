@@ -1,7 +1,7 @@
 import { getDb } from './mongodb.ts'
-import type { CategoryName, EventDoc } from './models.ts'
+import { DAY_NAMES, type CategoryName, type DayName, type EventDoc } from './models.ts'
 import { normalizeEvents, resolveDay } from './resolver.ts'
-import { addDays } from './schedule-time.ts'
+import { addDays, weekdayOf } from './schedule-time.ts'
 import { planFloor, progressSummary, timezoneFor } from './schedule-service.ts'
 import { todayIn } from './timezone.ts'
 
@@ -46,6 +46,16 @@ export type InsightItem = {
   rate: number
 }
 
+/** How the account did on one weekday, across the window. */
+export type WeekdayStat = {
+  day: DayName
+  /** Block-occurrences that fell on this weekday, on days already over. */
+  scheduled: number
+  done: number
+  /** `done / scheduled`, from 0 to 1 (`0` when nothing was scheduled). */
+  rate: number
+}
+
 export type Insights = {
   timezone: string
   today: string
@@ -53,6 +63,10 @@ export type Insights = {
   windowDays: number
   streak: number
   comebacks: number
+  /** The window's overall tally — every block occurrence, and the ticks on them. */
+  totals: { scheduled: number; done: number; rate: number }
+  /** Per weekday, in week order — the days the account usually shows up. */
+  weekdays: WeekdayStat[]
   /** Blocks ticked most reliably — what the account keeps. */
   strengths: InsightItem[]
   /** Blocks ticked least — what slips. */
@@ -79,8 +93,13 @@ export async function getInsights(ownerId: string): Promise<Insights> {
   // When each event came round, on a day that is already over. Today is left
   // out because it is still open, and a partial day reads as a miss.
   const scheduled = new Map<string, { title: string; category: CategoryName; dates: Set<string> }>()
+  // The same walk, folded by weekday — how the account does on Mondays, and so on.
+  const byWeekday = new Map<DayName, { scheduled: number; done: number }>(
+    DAY_NAMES.map((day) => [day, { scheduled: 0, done: 0 }])
+  )
   for (let date = from; date < today; date = addDays(date, 1)) {
     for (const block of resolveDay(events, date)) {
+      byWeekday.get(weekdayOf(date))!.scheduled += 1
       const entry = scheduled.get(block.eventId)
       if (entry) entry.dates.add(date)
       else
@@ -101,6 +120,11 @@ export async function getInsights(ownerId: string): Promise<Insights> {
   for (const row of rows) {
     const id = String(row.eventId)
     doneByEvent.set(id, (doneByEvent.get(id) ?? 0) + 1)
+    // Only a tick on a day the block actually came round counts towards that
+    // weekday, so a stray row can never inflate the picture.
+    const date = String(row.date)
+    const entry = scheduled.get(id)
+    if (entry?.dates.has(date)) byWeekday.get(weekdayOf(date))!.done += 1
   }
 
   const items: InsightItem[] = []
@@ -130,12 +154,33 @@ export async function getInsights(ownerId: string): Promise<Insights> {
     .sort((a, b) => a.rate - b.rate || b.occurred - a.occurred)
     .slice(0, PER_LIST)
 
+  // The window in one line: everything that came round, and the ticks on it.
+  // Blocks too rare to be judged still count here — the tally is about the
+  // week, not about the ranking.
+  const weekdays: WeekdayStat[] = DAY_NAMES.map((day) => {
+    const stat = byWeekday.get(day)!
+    return {
+      day,
+      scheduled: stat.scheduled,
+      done: stat.done,
+      rate: stat.scheduled > 0 ? stat.done / stat.scheduled : 0,
+    }
+  })
+  const totalsScheduled = weekdays.reduce((n, day) => n + day.scheduled, 0)
+  const totalsDone = weekdays.reduce((n, day) => n + day.done, 0)
+
   return {
     timezone,
     today,
     windowDays: INSIGHT_DAYS,
     streak,
     comebacks,
+    totals: {
+      scheduled: totalsScheduled,
+      done: totalsDone,
+      rate: totalsScheduled > 0 ? totalsDone / totalsScheduled : 0,
+    },
+    weekdays,
     strengths,
     slips,
     tracked: items.length,

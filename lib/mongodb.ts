@@ -36,37 +36,29 @@ export async function getDb(): Promise<Db> {
 }
 
 /**
- * Fails fast when the deployment cannot serve transactions.
+ * Whether the deployment can serve multi-document transactions.
  *
- * Only a replica set member or a mongos can run them. A standalone refuses the
- * first one with "Transaction numbers are only allowed on a replica set member
- * or mongos", wrapped in a message advising `retryWrites=false` — which would
- * only hide the problem. Asking once per process turns that into a plain
- * statement of what to change.
+ * Only a replica set member or a mongos can. A standalone answers `false`, and
+ * the schedule then runs its writes without a transaction rather than refusing
+ * to work — a single-user local development server has no need for the
+ * all-or-nothing guarantee. Asked once per process and cached; a failure to
+ * reach the server is re-thrown so the next call retries instead of caching it.
  */
-let transactions: Promise<void> | null = null
+let replSetCheck: Promise<boolean> | null = null
 
-export function assertTransactionsSupported(): Promise<void> {
-  if (!transactions) {
-    transactions = (async () => {
+export function supportsTransactions(): Promise<boolean> {
+  if (!replSetCheck) {
+    replSetCheck = (async () => {
       const client = await getClientPromise()
       const hello = await client.db('admin').command({ hello: 1 })
       // `msg: 'isdbgrid'` is how a mongos introduces itself.
-      if (!hello.setName && hello.msg !== 'isdbgrid') {
-        throw new Error(
-          'MONGODB_URI points at a standalone deployment, which cannot serve the ' +
-            'transactions the schedule relies on. Run mongod as a replica set (a ' +
-            'single-node set is enough) or point MONGODB_URI at a replica set such ' +
-            'as MongoDB Atlas. See the README.'
-        )
-      }
+      return Boolean(hello.setName) || hello.msg === 'isdbgrid'
     })().catch((error) => {
-      // Let the next call retry rather than caching a failed check forever.
-      transactions = null
+      replSetCheck = null
       throw error
     })
   }
-  return transactions
+  return replSetCheck
 }
 
 /**

@@ -1,15 +1,14 @@
 'use client'
 
-import { CalendarDays, CircleHelp, House, Settings as SettingsIcon, Users } from 'lucide-react'
+import { CalendarDays, House, Settings as SettingsIcon, Users } from 'lucide-react'
 import { haptic } from '@/lib/utils'
 
-type View = 'today' | 'week' | 'review' | 'guide' | 'settings'
+type View = 'today' | 'week' | 'review' | 'settings'
 
 const items = [
     ['today', House, 'Today'],
     ['week', CalendarDays, 'Week'],
     ['review', Users, 'Review'],
-    ['guide', CircleHelp, 'Guide'],
     ['settings', SettingsIcon, 'Settings'],
 ] as const
 

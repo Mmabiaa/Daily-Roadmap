@@ -155,6 +155,48 @@
     flex: 0 0 auto;
 }
 
+/* ── Today tally: done / to go / share of the day ── */
+
+.today-stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin: 14px 0 4px;
+}
+
+.today-stat {
+    padding: 14px 12px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--card);
+    text-align: center;
+}
+
+.today-stat strong {
+    display: block;
+    font-size: 24px;
+    line-height: 1;
+    letter-spacing: -.03em;
+    font-variant-numeric: tabular-nums;
+}
+
+.today-stat span {
+    display: block;
+    margin-top: 6px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .02em;
+}
+
+/* Heading above the focus list (the now + next two blocks). */
+.focus-head {
+    margin: 20px 0 12px;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -.01em;
+}
+
 /* ───────────── Day mode toggle (Full / Minimum) ───────────── */
 
 .mode-bar {
@@ -1192,8 +1234,7 @@
 
 /* ───────────── Review page ───────────── */
 
-.review-intro,
-.guide-intro {
+.review-intro {
     padding: 5px 0 26px;
 }
 
@@ -1212,84 +1253,38 @@
     width: 18px;
 }
 
-.review-intro h2,
-.guide-intro h2 {
+.review-intro h2 {
     margin: 8px 0;
     font-size: 27px;
     letter-spacing: -.045em;
 }
 
-.review-intro p:last-child,
-.guide-intro p:last-child {
+.review-intro p:last-child {
     margin: 0;
     color: var(--muted);
     font-size: 14px;
     line-height: 1.5;
 }
 
-.prompt-list {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-}
-
-.prompt-list label {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.prompt-list label span {
-    font-size: 14px;
-    font-weight: 650;
-}
-
-.prompt-list textarea {
-    min-height: 88px;
-    resize: vertical;
-    padding: 12px;
-    border: 1px solid var(--line-strong);
-    border-radius: 10px;
-    outline: none;
-    background: var(--card);
-    color: var(--foreground);
-    font-size: 14px;
-    transition: border-color .15s ease, box-shadow .15s ease;
-}
-
-.prompt-list textarea:focus {
-    border-color: var(--primary);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 13%, transparent);
-}
-
-.saved-note {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 18px 0 0;
-    color: var(--muted);
-    font-size: 12px;
-}
-
-.saved-note svg {
-    width: 14px;
-    color: var(--primary);
-}
-
-/* What the account's own history says, above the weekly prompts. */
+/* What the account's own history says, above the day-by-day breakdown. */
 
 .review-stats {
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
     gap: 11px;
-    margin-bottom: 16px;
+    margin-bottom: 12px;
 }
 
 .review-stats div {
-    flex: 1;
     padding: 14px;
     border: 1px solid var(--line);
     border-radius: 14px;
     background: var(--card);
+}
+
+/* The headline number gets the full width, so it reads first. */
+.review-stat-wide {
+    grid-column: 1 / -1;
 }
 
 .review-stats span {
@@ -1301,6 +1296,93 @@
     display: block;
     margin-top: 4px;
     font-size: 20px;
+    font-variant-numeric: tabular-nums;
+}
+
+.review-stat-wide strong {
+    font-size: 32px;
+    line-height: 1.05;
+    letter-spacing: -.04em;
+}
+
+.review-stat-wide small {
+    display: block;
+    margin-top: 5px;
+    color: var(--muted);
+    font-size: 11.5px;
+}
+
+/* A plain card for each block of the review, in the app's usual shape. */
+.review-card {
+    margin-bottom: 12px;
+    padding: 17px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--card);
+}
+
+.review-card h3 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 14px;
+    font-size: 15px;
+}
+
+.review-card h3 svg {
+    width: 16px;
+    height: 16px;
+    color: var(--primary);
+}
+
+/* One weekday per line: name, how often it was kept, the tally. */
+
+.weekday-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.weekday-row {
+    display: grid;
+    grid-template-columns: 36px 1fr 44px;
+    align-items: center;
+    gap: 10px;
+}
+
+.weekday-name {
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 650;
+}
+
+.weekday-bar {
+    height: 8px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--line);
+}
+
+.weekday-bar>span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--primary);
+}
+
+.weekday-count {
+    color: var(--muted);
+    font-size: 12px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.review-foot {
+    margin: 14px 0 0;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 11.5px;
     font-variant-numeric: tabular-nums;
 }
 
@@ -1356,132 +1438,6 @@
     height: 100%;
     border-radius: inherit;
     background: var(--bar, var(--primary));
-}
-
-/* ───────────── Guide page ───────────── */
-
-.guide-card {
-    margin-bottom: 12px;
-    padding: 17px;
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    background: var(--card);
-}
-
-.guide-card h3 {
-    margin: 0 0 14px;
-    font-size: 15px;
-}
-
-.guide-card p {
-    display: flex;
-    gap: 12px;
-    margin: 12px 0 0;
-    color: var(--muted);
-    font-size: 13px;
-    line-height: 1.45;
-}
-
-.guide-card p b {
-    color: var(--primary);
-    font-size: 11px;
-    letter-spacing: .08em;
-}
-
-.minimum-card {
-    border-color: color-mix(in srgb, var(--primary) 22%, var(--line));
-    background: var(--primary-soft);
-}
-
-.minimum-card p {
-    color: var(--foreground);
-}
-
-.minimum-card small {
-    display: block;
-    margin-top: 14px;
-    color: var(--muted);
-    font-size: 12px;
-}
-
-/* The explainer card: a short "what this is", then the account's own setup. */
-
-.guide-points {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin: 14px 0 0;
-    padding: 0;
-    list-style: none;
-    color: var(--muted);
-    font-size: 13px;
-    line-height: 1.45;
-}
-
-.guide-points li {
-    position: relative;
-    padding-left: 16px;
-}
-
-.guide-points li::before {
-    content: "";
-    position: absolute;
-    top: 7px;
-    left: 0;
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--primary);
-}
-
-.guide-personal {
-    display: block;
-    margin-top: 14px;
-    color: var(--primary);
-    font-size: 12.5px;
-    line-height: 1.5;
-}
-
-.guide-signout {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    width: 100%;
-    min-height: 46px;
-    margin-top: 18px;
-    border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--line-strong));
-    border-radius: 999px;
-    background: var(--card);
-    color: var(--foreground);
-    font-size: 14px;
-    font-weight: 700;
-    transition: transform .12s ease, background .15s ease, color .15s ease;
-    -webkit-tap-highlight-color: transparent;
-    touch-action: manipulation;
-}
-
-.guide-signout svg {
-    width: 16px;
-    height: 16px;
-}
-
-.guide-signout:hover {
-    background: var(--surface);
-}
-
-.guide-signout:active {
-    transform: scale(.97);
-}
-
-.guide-signout:focus-visible {
-    outline: 2px solid var(--primary);
-    outline-offset: 2px;
-}
-
-.guide-signout:disabled {
-    opacity: .7;
-    cursor: progress;
 }
 
 /* ───────────── Event form modal ───────────── */

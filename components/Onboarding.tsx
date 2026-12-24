@@ -1,8 +1,8 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import Image from 'next/image'
-import { ArrowLeft, ArrowRight, Check, Sparkles } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Paperclip, Sparkles } from 'lucide-react'
 import type { MustDo, Persona } from '@/lib/models'
 import {
     GOAL_PRESETS,
@@ -20,15 +20,30 @@ type Initial = {
     goals: string[]
 }
 
-const STEPS = ['Your day', 'Who you are', 'Your classes', 'Your goals', 'Minimum day', 'Your week']
+/** A picked file, held as base64 so it can ride along in the JSON body. */
+type Upload = { name: string; mimeType: string; data: string }
 
 /**
- * The one-minute setup: six small steps that end with a drafted week.
+ * The step titles, in order — four at most.
  *
- * The answers go up in a single `POST /api/onboarding`, which writes the
- * profile and drafts the starter plan. A pasted timetable is imported *after*
- * that, so the draft is not stopped by classes already existing — and a failed
- * import never costs the person their finished setup.
+ * The classes step only makes sense for a student, so it is dropped for
+ * everyone else. The wake-and-sleep frame and the kind-of-day choice share the
+ * first step, and "Goals" and "Minimum day" share one too: a Minimum day is
+ * just the goals you refuse to drop on a hard day.
+ */
+function stepsFor(persona: Persona): string[] {
+    return persona === 'student'
+        ? ['Your day', 'Your classes', 'Goals & Minimum', 'Your week']
+        : ['Your day', 'Goals & Minimum', 'Your week']
+}
+
+/**
+ * The one-minute setup: four small steps that end with a drafted week.
+ *
+ * The answers — and the class timetable, for a student — go up in a single
+ * `POST /api/onboarding`, which writes the profile and drafts the first week
+ * around those classes. One request, so the draft can see the timetable it is
+ * built around; a failed read never costs the person their finished setup.
  */
 export function Onboarding({ initial }: { initial: Initial }) {
     const [step, setStep] = useState(0)
@@ -37,15 +52,21 @@ export function Onboarding({ initial }: { initial: Initial }) {
     const [persona, setPersona] = useState<Persona>(initial.persona)
     const [goals, setGoals] = useState<string[]>(initial.goals)
     const [table, setTable] = useState('')
+    const [upload, setUpload] = useState<Upload | null>(null)
     const [essentials, setEssentials] = useState<MustDo[]>([])
     const [error, setError] = useState('')
     const [busy, setBusy] = useState(false)
+    const fileRef = useRef<HTMLInputElement>(null)
+
+    const steps = stepsFor(persona)
+    // Changing the persona can shorten the list under our feet; keep in range.
+    const at = Math.min(step, steps.length - 1)
 
     const sameTimes = wake === sleep
     const picks = essentials.length
     const stepReady =
-        step === 0 ? !sameTimes
-            : step === 4 ? picks >= MUST_DO_MIN && picks <= MUST_DO_MAX
+        steps[at] === 'Your day' ? !sameTimes
+            : steps[at] === 'Goals & Minimum' ? picks >= MUST_DO_MIN && picks <= MUST_DO_MAX
                 : true
 
     const toggleGoal = (goal: string) =>
@@ -60,10 +81,27 @@ export function Onboarding({ initial }: { initial: Initial }) {
                     : list
         )
 
+    /** Read a picked file into base64 so it can be analysed on the server. */
+    const pickFile = (file: File | undefined) => {
+        if (!file) return
+        const reader = new FileReader()
+        reader.onload = () => {
+            const result = String(reader.result)
+            const comma = result.indexOf(',')
+            setUpload({
+                name: file.name,
+                mimeType: file.type || 'application/octet-stream',
+                data: comma >= 0 ? result.slice(comma + 1) : result,
+            })
+            haptic(6)
+        }
+        reader.readAsDataURL(file)
+    }
+
     const next = () => {
         haptic(5)
         setError('')
-        setStep((s) => Math.min(s + 1, STEPS.length - 1))
+        setStep((s) => Math.min(s + 1, steps.length - 1))
     }
 
     const back = () => {
@@ -82,23 +120,22 @@ export function Onboarding({ initial }: { initial: Initial }) {
             const res = await fetch('/api/onboarding', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ wake, sleep, persona, goals, essentials }),
+                // The class timetable rides along, so the week is drafted around it.
+                body: JSON.stringify({
+                    wake,
+                    sleep,
+                    persona,
+                    goals,
+                    essentials,
+                    ...(table.trim() ? { text: table } : {}),
+                    ...(upload ? { file: upload } : {}),
+                }),
             })
             if (!res.ok) {
                 const data = await res.json().catch(() => ({}))
                 setError(data.error || 'We could not set up your plan')
                 setBusy(false)
                 return
-            }
-
-            // Classes go on top of the drafted week. If this fails, the setup
-            // still stands — the classes can be pasted again from Settings.
-            if (table.trim()) {
-                await fetch('/api/timetable', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ text: table, replace: true }),
-                }).catch(() => { })
             }
 
             window.location.replace('/')
@@ -114,7 +151,7 @@ export function Onboarding({ initial }: { initial: Initial }) {
                 <header className="onboard-head">
                     <div className="onboard-head-copy">
                         <p className="section-kicker">Set up in a minute</p>
-                        <h1>{STEPS[step]}</h1>
+                        <h1>{steps[at]}</h1>
                     </div>
                     <div className="onboard-logo">
                         <Image
@@ -128,17 +165,17 @@ export function Onboarding({ initial }: { initial: Initial }) {
                 </header>
 
                 <ol className="onboard-steps" aria-label="Setup progress">
-                    {STEPS.map((label, i) => (
+                    {steps.map((label, i) => (
                         <li
                             key={label}
-                            className={i === step ? 'current' : i < step ? 'done' : ''}
-                            aria-current={i === step ? 'step' : undefined}
+                            className={i === at ? 'current' : i < at ? 'done' : ''}
+                            aria-current={i === at ? 'step' : undefined}
                         />
                     ))}
                 </ol>
 
                 <div className="onboard-body">
-                    {step === 0 && (
+                    {steps[at] === 'Your day' && (
                         <div className="onboard-step">
                             <p className="onboard-lead">
                                 Your wake and sleep times are the frame the rest of the day is
@@ -167,14 +204,10 @@ export function Onboarding({ initial }: { initial: Initial }) {
                                     Wake and sleep need to be different times.
                                 </p>
                             )}
-                        </div>
-                    )}
 
-                    {step === 1 && (
-                        <div className="onboard-step">
-                            <p className="onboard-lead">
-                                This only changes the shape of the day we draft for you. You can
-                                change it any time.
+                            <p className="onboard-lead ob-lead-spaced">
+                                And what kind of day is it? This only shapes the plan we draft —
+                                you can change it any time.
                             </p>
                             <div className="choice-list" role="radiogroup" aria-label="What kind of day">
                                 {PERSONA_OPTIONS.map((option) => (
@@ -183,14 +216,16 @@ export function Onboarding({ initial }: { initial: Initial }) {
                                         type="button"
                                         role="radio"
                                         aria-checked={persona === option.id}
-                                        className={`choice ${persona === option.id ? 'selected' : ''}`}
+                                        className={`choice compact ${persona === option.id ? 'selected' : ''}`}
                                         onClick={() => {
                                             haptic(4)
                                             setPersona(option.id)
                                         }}
                                     >
-                                        <strong>{option.label}</strong>
-                                        <span>{option.blurb}</span>
+                                        <span className="choice-text">
+                                            <strong>{option.label}</strong>
+                                            <span>{option.blurb}</span>
+                                        </span>
                                         {persona === option.id && <Check aria-hidden="true" />}
                                     </button>
                                 ))}
@@ -198,33 +233,50 @@ export function Onboarding({ initial }: { initial: Initial }) {
                         </div>
                     )}
 
-                    {step === 2 && (
+                    {steps[at] === 'Your classes' && (
                         <div className="onboard-step">
                             <p className="onboard-lead">
-                                Add your classes or work hours now, or skip and add them later in
-                                Settings.
+                                Add your timetable and we&apos;ll build your week around it — or
+                                skip and add it later from Settings.
                             </p>
                             <label className="ob-field">
-                                <span>Your timetable</span>
+                                <span>Paste your timetable</span>
                                 <textarea
                                     value={table}
                                     onChange={(e) => setTable(e.target.value)}
-                                    rows={7}
+                                    rows={6}
                                     spellCheck={false}
                                     placeholder={'One line per class, for example:\nMon, Wed 08:30-10:00 Data Communication\nTue 13:00-15:00 Networks'}
                                 />
                             </label>
+                            <input
+                                ref={fileRef}
+                                type="file"
+                                accept="image/*,.pdf,.txt,.csv"
+                                hidden
+                                onChange={(e) => pickFile(e.target.files?.[0])}
+                            />
+                            <button
+                                type="button"
+                                className="ob-upload"
+                                onClick={() => fileRef.current?.click()}
+                            >
+                                <Paperclip aria-hidden="true" />
+                                {upload ? upload.name : 'Or upload a photo or PDF — we read it for you'}
+                            </button>
                             <p className="ob-hint">
                                 Days and a time range on each line is all we need. Nothing to
-                                import? Leave it blank and tap Continue.
+                                add? Leave it blank and tap Continue.
                             </p>
                         </div>
                     )}
 
-                    {step === 3 && (
+                    {steps[at] === 'Goals & Minimum' && (
                         <div className="onboard-step">
-                            <p className="onboard-lead">What do you want more of? Pick any.</p>
-                            <div className="chip-row">
+                            <p className="onboard-lead">
+                                What do you want more of? Pick any.
+                            </p>
+                            <div className="chip-row" role="group" aria-label="Your goals">
                                 {GOAL_PRESETS.map((goal) => (
                                     <button
                                         key={goal}
@@ -240,14 +292,10 @@ export function Onboarding({ initial }: { initial: Initial }) {
                                     </button>
                                 ))}
                             </div>
-                        </div>
-                    )}
 
-                    {step === 4 && (
-                        <div className="onboard-step">
-                            <p className="onboard-lead">
-                                Pick {MUST_DO_MIN} to {MUST_DO_MAX}. On a hard day these are the only
-                                things that count — your Minimum day.
+                            <p className="onboard-lead ob-lead-spaced">
+                                On a hard day these are the only things that count — your Minimum
+                                day. Pick {MUST_DO_MIN} to {MUST_DO_MAX}.
                             </p>
                             <div className="choice-list">
                                 {MUST_DO_OPTIONS.map((option) => (
@@ -273,7 +321,7 @@ export function Onboarding({ initial }: { initial: Initial }) {
                         </div>
                     )}
 
-                    {step === 5 && (
+                    {steps[at] === 'Your week' && (
                         <div className="onboard-step">
                             <div className="onboard-done">
                                 <Sparkles aria-hidden="true" />
@@ -288,10 +336,14 @@ export function Onboarding({ initial }: { initial: Initial }) {
                                     <dt>Kind of day</dt>
                                     <dd>{PERSONA_OPTIONS.find((p) => p.id === persona)?.label}</dd>
                                 </div>
-                                <div>
-                                    <dt>Classes</dt>
-                                    <dd>{table.trim() ? 'Added with your setup' : 'None yet'}</dd>
-                                </div>
+                                {persona === 'student' && (
+                                    <div>
+                                        <dt>Classes</dt>
+                                        <dd>
+                                            {table.trim() || upload ? 'Added with your setup' : 'None yet'}
+                                        </dd>
+                                    </div>
+                                )}
                                 <div>
                                     <dt>Goals</dt>
                                     <dd>{goals.length ? goals.join(', ') : 'None picked'}</dd>
@@ -316,13 +368,13 @@ export function Onboarding({ initial }: { initial: Initial }) {
                 )}
 
                 <div className="onboard-actions">
-                    {step > 0 && (
+                    {at > 0 && (
                         <button type="button" className="onboard-back" onClick={back} disabled={busy}>
                             <ArrowLeft aria-hidden="true" />
                             Back
                         </button>
                     )}
-                    {step < STEPS.length - 1 ? (
+                    {at < steps.length - 1 ? (
                         <button
                             type="button"
                             className="onboard-next"

@@ -290,7 +290,7 @@ export const ReminderSchema = z.object({
 })
 export type Reminder = z.infer<typeof ReminderSchema>
 
-/** The account's own guardrails, shown on the Guide screen and edited there. */
+/** The account's own guardrails, stored with the profile. */
 export const RulesSchema = z.object({
   phone: z.array(z.string().trim().min(1).max(200)).max(12),
   study: z.array(z.string().trim().min(1).max(200)).max(12),
@@ -367,8 +367,24 @@ export const MustDoSchema = z.enum(MUST_DOS)
 export type MustDo = z.infer<typeof MustDoSchema>
 
 /**
+ * An uploaded timetable: a photo, screenshot or PDF, held as base64 so it can
+ * ride along in the JSON body. `data` is the raw bytes with the browser's
+ * `data:` prefix already stripped.
+ */
+export const TimetableFileSchema = z.object({
+  name: z.string().trim().max(200),
+  mimeType: z.string().trim().max(120),
+  data: z.string().min(1).max(8_000_000),
+})
+export type TimetableFile = z.infer<typeof TimetableFileSchema>
+
+/**
  * The last step of onboarding: the answers, plus the must-dos. The server turns
  * these into the account's first week and marks it onboarded.
+ *
+ * A student may hand over their class timetable here — pasted text or a
+ * photo/PDF — so the first week can be drafted *around* the classes they
+ * actually have, rather than around a template everyone shares.
  */
 export const OnboardingSchema = z.object({
   wake: TimeString,
@@ -376,18 +392,25 @@ export const OnboardingSchema = z.object({
   persona: PersonaSchema,
   goals: z.array(z.string().trim().min(1).max(60)).max(8),
   essentials: z.array(MustDoSchema).min(3).max(5),
+  text: z.string().trim().min(1).max(20000).optional(),
+  file: TimetableFileSchema.optional(),
 })
 export type OnboardingInput = z.infer<typeof OnboardingSchema>
 
 /**
- * A timetable paste. The text is parsed on the server into fixed class events;
- * `replace` clears the account's existing classes first, so re-importing a
- * corrected timetable does not leave the old one behind.
+ * A timetable to import: pasted text, an uploaded file (read by the AI), or
+ * both. `replace` clears the account's existing classes first, so re-importing
+ * a corrected timetable does not leave the old one behind.
  */
-export const TimetableSchema = z.object({
-  text: z.string().trim().min(1).max(20000),
-  replace: z.boolean().optional(),
-})
+export const TimetableSchema = z
+  .object({
+    text: z.string().trim().min(1).max(20000).optional(),
+    file: TimetableFileSchema.optional(),
+    replace: z.boolean().optional(),
+  })
+  .refine((value) => Boolean(value.text || value.file), {
+    message: 'Paste your timetable or attach a photo or PDF',
+  })
 export type TimetableInput = z.infer<typeof TimetableSchema>
 
 /** A class timetable shared by code: anyone signed in may import a snapshot. */

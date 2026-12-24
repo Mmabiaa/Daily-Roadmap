@@ -1,6 +1,6 @@
 'use client'
 
-import { AlertTriangle, Flame, RotateCcw } from 'lucide-react'
+import { Flame, RotateCcw } from 'lucide-react'
 import type { BlockView, DayBlock } from '@/lib/resolver'
 import { BlockRow } from './BlockRow'
 import { Ring } from './Ring'
@@ -27,31 +27,39 @@ type Props = {
     onEnergy: (level: EnergyLevel) => void
     /** Consecutive low days, ending today — two or more asks for a gentle day. */
     lowRun: number
-    /** Hours of classes and study across the whole week, for the "too full" note. */
-    weekLoad: number
     /** false during SSR + first client render — hides time-sensitive text */
     mounted?: boolean
 }
 
-const LEVELS: { id: EnergyLevel; label: string }[] = [
-    { id: 'low', label: 'Low' },
-    { id: 'okay', label: 'Okay' },
-    { id: 'high', label: 'High' },
-]
-
-/** Above this many hours of fixed work and study, the week is worth a warning. */
-const HEAVY_WEEK_HOURS = 40
-
+/**
+ * Today is a focus view, not a full timeline.
+ *
+ * A long list invites scrolling and guilt; the one thing that matters is what
+ * is happening now and the next two things to do, with a plain tally of what is
+ * done and what is not. The full list lives on the Week tab.
+ */
 export function TodayView({
     blocks, shown, completion, streak, comebacks,
     current, next, minutesLeft, minimum, setMinimum, onToggle, onEdit,
-    energyToday, onEnergy, lowRun, weekLoad,
+    lowRun,
     mounted = true,
 }: Props) {
     const doneCount = blocks.filter((b) => b.done).length
     const remaining = blocks.length - doneCount
     const allDone = blocks.length > 0 && remaining === 0
-    const heavyWeek = weekLoad > HEAVY_WEEK_HOURS
+
+    // Where the focus window starts: the block happening now, else the next one
+    // still to do. Ticked rows stay in the window so a mis-tap can be undone.
+    const startIndex = (() => {
+        if (shown.length === 0) return -1
+        if (current) {
+            const at = shown.findIndex((b) => b.eventId === current.eventId)
+            if (at >= 0) return at
+        }
+        const pending = shown.findIndex((b) => !b.done)
+        return pending >= 0 ? pending : 0
+    })()
+    const focus = startIndex >= 0 ? shown.slice(startIndex, startIndex + 3) : []
 
     return (
         <main className="content">
@@ -94,6 +102,22 @@ export function TodayView({
                 )}
             </section>
 
+            {/* A plain tally: what is done, what is not, and the share of the day. */}
+            <section className="today-stats" aria-label="Today's tally">
+                <div className="today-stat">
+                    <strong>{doneCount}</strong>
+                    <span>Done</span>
+                </div>
+                <div className="today-stat">
+                    <strong>{remaining}</strong>
+                    <span>To go</span>
+                </div>
+                <div className="today-stat">
+                    <strong>{Math.round(completion * 100)}%</strong>
+                    <span>Complete</span>
+                </div>
+            </section>
+
             {streak >= 3 && (
                 <div className="streak-banner" aria-label="Streak">
                     <Flame aria-hidden="true" />
@@ -113,22 +137,11 @@ export function TodayView({
                 </div>
             )}
 
-
             {lowRun >= 2 && (
                 <p className="wellbeing-note gentle">
                     <span>
                         Two low days in a row. Be gentle today — your Minimum day is already enough,
                         and rest is part of the plan.
-                    </span>
-                </p>
-            )}
-
-            {heavyWeek && (
-                <p className="wellbeing-note warn">
-                    <AlertTriangle aria-hidden="true" />
-                    <span>
-                        Your week is full — about {Math.round(weekLoad)}h of classes and study. Trim
-                        something small, or lean on Minimum days.
                     </span>
                 </p>
             )}
@@ -155,10 +168,14 @@ export function TodayView({
                 </span>
             </div>
 
-            {shown.length === 0 ? (
+            <h3 className="focus-head">
+                {allDone ? 'All done for today' : current ? 'Happening now & next' : 'Up next'}
+            </h3>
+
+            {focus.length === 0 ? (
                 <div className="empty-state">
-                    <p>No blocks to show.</p>
-                    {minimum ? (
+                    <p>{allDone ? 'Nothing left to check off.' : 'No blocks to show.'}</p>
+                    {minimum && !allDone ? (
                         <>
                             <p className="empty-hint">No essential blocks are scheduled for this day.</p>
                             <button type="button" className="empty-action" onClick={() => setMinimum(false)}>
@@ -166,12 +183,14 @@ export function TodayView({
                             </button>
                         </>
                     ) : (
-                        <p className="empty-hint">Nothing is scheduled for this day yet.</p>
+                        <p className="empty-hint">
+                            {allDone ? 'Enjoy the rest of your evening.' : 'Nothing is scheduled for this day yet.'}
+                        </p>
                     )}
                 </div>
             ) : (
                 <div className="timeline">
-                    {shown.map((block) => {
+                    {focus.map((block) => {
                         const i = blocks.indexOf(block)
                         return (
                             <BlockRow

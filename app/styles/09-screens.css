@@ -1,8 +1,8 @@
 /* ───────────── Phase 2 screens ─────────────
-   Onboarding, Settings, the per-account Guide rules, and the Today
-   wellbeing cards. Everything is built from the shared design tokens so it
-   matches the rest of the app, and follows the same app-like feel: soft
-   rounded cards, quiet borders, and a single accent. */
+   Onboarding, Settings and the Today wellbeing cards. Everything is built
+   from the shared design tokens so it matches the rest of the app, and follows
+   the same app-like feel: soft rounded cards, quiet borders, and a single
+   accent. */
 
 /* ───────────── Shared bits: chips / choices / fields ───────────── */
 
@@ -179,6 +179,51 @@
     line-height: 1.45;
 }
 
+/* A lead paragraph that follows another block, so the two do not collide. */
+.ob-lead-spaced {
+    margin-top: 22px;
+}
+
+/* The "or upload a file" affordance: a quiet, dashed button under the textarea. */
+.ob-upload {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    margin-top: 12px;
+    padding: 10px 14px;
+    border: 1px dashed var(--line-strong);
+    border-radius: 12px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    text-align: left;
+    transition: color .15s ease, border-color .15s ease, transform .12s ease;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+}
+
+.ob-upload:hover {
+    border-color: color-mix(in srgb, var(--primary) 45%, var(--line-strong));
+    color: var(--primary);
+}
+
+.ob-upload:active {
+    transform: scale(.98);
+}
+
+.ob-upload:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.ob-upload svg {
+    flex: 0 0 auto;
+    width: 15px;
+    height: 15px;
+}
+
 .time-row {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -253,8 +298,7 @@
 }
 
 .onboard-steps {
-    display: grid;
-    grid-template-columns: repeat(6, 1fr);
+    display: flex;
     gap: 6px;
     margin: 18px 0 0;
     padding: 0;
@@ -262,6 +306,7 @@
 }
 
 .onboard-steps li {
+    flex: 1;
     height: 4px;
     border-radius: 999px;
     background: var(--line-strong);
@@ -408,117 +453,6 @@
     outline-offset: 2px;
 }
 
-/* ───────────── Guide: editable rules ───────────── */
-
-.guide-rule {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-top: 10px;
-}
-
-.guide-rule-index {
-    flex: 0 0 auto;
-    width: 26px;
-    color: var(--primary);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: .04em;
-    font-variant-numeric: tabular-nums;
-}
-
-.guide-rule input {
-    flex: 1;
-    min-width: 0;
-    min-height: 44px;
-    padding: 0 12px;
-    border: 1px solid var(--line-strong);
-    border-radius: 11px;
-    outline: none;
-    background: var(--surface);
-    color: var(--foreground);
-    font-size: 14px;
-    transition: border-color .15s ease, box-shadow .15s ease;
-}
-
-.guide-rule input::placeholder {
-    color: var(--muted);
-    opacity: .7;
-}
-
-.guide-rule input:focus {
-    border-color: var(--primary);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 15%, transparent);
-}
-
-.guide-rule-remove {
-    display: grid;
-    place-items: center;
-    flex: 0 0 auto;
-    width: 34px;
-    height: 34px;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: transparent;
-    color: var(--muted);
-    transition: color .15s ease, border-color .15s ease, transform .12s ease;
-    -webkit-tap-highlight-color: transparent;
-}
-
-.guide-rule-remove:hover {
-    border-color: color-mix(in srgb, #ef4444 45%, var(--line));
-    color: #ef4444;
-}
-
-.guide-rule-remove:active {
-    transform: scale(.94);
-}
-
-.guide-rule-remove:focus-visible {
-    outline: 2px solid var(--primary);
-    outline-offset: 2px;
-}
-
-.guide-rule-remove svg {
-    width: 15px;
-    height: 15px;
-}
-
-.guide-add {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    margin-top: 12px;
-    padding: 9px 14px;
-    border: 1px dashed var(--line-strong);
-    border-radius: 999px;
-    background: transparent;
-    color: var(--muted);
-    font-size: 13px;
-    font-weight: 650;
-    transition: color .15s ease, border-color .15s ease, transform .12s ease;
-    -webkit-tap-highlight-color: transparent;
-}
-
-.guide-add:hover {
-    border-color: color-mix(in srgb, var(--primary) 45%, var(--line-strong));
-    color: var(--primary);
-}
-
-.guide-add:active {
-    transform: scale(.97);
-}
-
-.guide-add:focus-visible {
-    outline: 2px solid var(--primary);
-    outline-offset: 2px;
-}
-
-.guide-add svg {
-    width: 14px;
-    height: 14px;
-}
-
 /* ───────────── Today: wellbeing ───────────── */
 
 .comeback-card {
@@ -581,16 +515,6 @@
     border-color: color-mix(in srgb, var(--study) 28%, var(--line));
     background: color-mix(in srgb, var(--study) 9%, var(--surface));
     color: var(--foreground);
-}
-
-.wellbeing-note.warn {
-    border-color: color-mix(in srgb, #f59e0b 35%, var(--line));
-    background: color-mix(in srgb, #f59e0b 11%, var(--surface));
-    color: var(--foreground);
-}
-
-.wellbeing-note.warn svg {
-    color: #f59e0b;
 }
 
 /* ───────────── Reduced motion ───────────── */

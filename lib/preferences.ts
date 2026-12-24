@@ -1,8 +1,8 @@
 /**
  * The words and small rules the Phase 2 screens share.
  *
- * Pure and browser-safe on purpose: onboarding, Settings and the Guide all read
- * the same labels, and a label written twice is a label that drifts. Types are
+ * Pure and browser-safe on purpose: onboarding and Settings read the same
+ * labels, and a label written twice is a label that drifts. Types are
  * imported with `import type` so neither Zod nor the database reaches the
  * browser bundle.
  */

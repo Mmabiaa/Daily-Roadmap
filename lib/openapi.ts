@@ -556,10 +556,13 @@ export const openApiDocument = {
         summary: 'Finish onboarding and draft the first week',
         description:
           'Saves the answers, drafts the account’s first week from them and marks the account ' +
-          'onboarded. The week is drafted only when the account has no events of its own, so ' +
-          'running the flow again cannot pile a second plan on top of the first. Every drafted ' +
-          'block repeats on all seven days; the three to five must-dos picked become the ' +
-          'essential blocks a Minimum day keeps.',
+          'onboarded. A pasted or uploaded class timetable is read first, so the week is drafted ' +
+          'around the classes the person actually has; with `GEMINI_API_KEY` set the draft is made ' +
+          'by the AI (`lib/ai.ts`), and without it — or when the model cannot be reached — the ' +
+          'fixed starter plan stands in. Either way the classes are still imported, and the three ' +
+          'to five must-dos picked become the essential blocks a Minimum day keeps. The week is ' +
+          'drafted only when the account has no events of its own, so running the flow again ' +
+          'cannot pile a second plan on top of the first.',
         requestBody: jsonBody({ $ref: '#/components/schemas/OnboardingInput' }),
         responses: {
           201: {
@@ -575,13 +578,14 @@ export const openApiDocument = {
     '/api/timetable': {
       post: {
         tags: ['Timetable'],
-        summary: 'Read a pasted timetable into fixed class events',
+        summary: 'Read a pasted or uploaded timetable into fixed class events',
         description:
-          'One line per class — `Mon, Wed 08:30-10:00 CE 481 Data Communication` — with the ' +
-          'weekdays anywhere on the line. Lines that cannot be read are skipped, so a heading or ' +
-          'a note is harmless; only a paste with nothing readable at all returns 400. Lines that ' +
-          'agree on their times and title are merged into one weekly event. With `replace`, the ' +
-          'account’s existing classes (and their ticks) are cleared first.',
+          'Give either `text` — one line per class, `Mon, Wed 08:30-10:00 CE 481 Data ' +
+          'Communication`, with the weekdays anywhere on the line — or `file`, a photo or PDF that ' +
+          'the AI importer reads into the same shape. Text lines that cannot be read are skipped, ' +
+          'so a heading or a note is harmless; only a paste or an upload with nothing readable at ' +
+          'all returns 400. Lines that agree on their times and title are merged into one weekly ' +
+          'event. With `replace`, the account’s existing classes (and their ticks) are cleared first.',
         requestBody: jsonBody({ $ref: '#/components/schemas/TimetableInput' }),
         responses: {
           201: {
@@ -591,6 +595,8 @@ export const openApiDocument = {
           400: errorResponse,
           401: unauthorizedResponse,
           500: errorResponse,
+          502: { description: 'The AI importer could not read the upload (or produced no usable JSON)' },
+          503: { description: 'An upload was sent but `GEMINI_API_KEY` is not set' },
         },
       },
     },
@@ -1022,7 +1028,7 @@ export const openApiDocument = {
       },
       Rules: {
         type: 'object',
-        description: 'The account’s own guardrails, shown on the Guide screen and edited there.',
+        description: 'The account’s own guardrails, stored with the profile.',
         properties: {
           phone: { type: 'array', maxItems: 12, items: { type: 'string', maxLength: 200 } },
           study: { type: 'array', maxItems: 12, items: { type: 'string', maxLength: 200 } },
@@ -1111,11 +1117,37 @@ export const openApiDocument = {
           windowDays: { type: 'integer', description: 'How many days the analysis covers, before the plan’s own floor.' },
           streak: { type: 'integer', description: STREAK_DESCRIPTION },
           comebacks: { type: 'integer', description: COMEBACKS_DESCRIPTION },
+          totals: {
+            type: 'object',
+            description: 'The window’s overall tally — every block occurrence, and the ticks on them.',
+            properties: {
+              scheduled: { type: 'integer' },
+              done: { type: 'integer' },
+              rate: { type: 'number', description: '`done / scheduled`, from 0 to 1.' },
+            },
+            required: ['scheduled', 'done', 'rate'],
+          },
+          weekdays: {
+            type: 'array',
+            description: 'Per weekday, in week order — the days the account usually shows up.',
+            items: { $ref: '#/components/schemas/WeekdayStat' },
+          },
           strengths: { type: 'array', items: { $ref: '#/components/schemas/InsightItem' }, description: 'Blocks ticked most reliably — what the account keeps.' },
           slips: { type: 'array', items: { $ref: '#/components/schemas/InsightItem' }, description: 'Blocks ticked least — what slips.' },
           tracked: { type: 'integer', description: 'How many blocks carried enough history to be judged.' },
         },
-        required: ['timezone', 'today', 'windowDays', 'streak', 'comebacks', 'strengths', 'slips', 'tracked'],
+        required: ['timezone', 'today', 'windowDays', 'streak', 'comebacks', 'totals', 'weekdays', 'strengths', 'slips', 'tracked'],
+      },
+      WeekdayStat: {
+        type: 'object',
+        description: 'How the account did on one weekday across the review window.',
+        properties: {
+          day: { type: 'string', enum: days },
+          scheduled: { type: 'integer', description: 'Block-occurrences that fell on this weekday, on days already over.' },
+          done: { type: 'integer' },
+          rate: { type: 'number', description: '`done / scheduled`, from 0 to 1 (`0` when nothing was scheduled).' },
+        },
+        required: ['day', 'scheduled', 'done', 'rate'],
       },
       OnboardingInput: {
         type: 'object',
@@ -1131,6 +1163,23 @@ export const openApiDocument = {
             items: { type: 'string', enum: mustDos },
             description: 'The must-dos that become the account’s Minimum day.',
           },
+          text: {
+            type: 'string',
+            maxLength: 20000,
+            description: 'The class timetable as pasted text, read before the week is drafted.',
+          },
+          file: {
+            type: 'object',
+            description:
+              'The class timetable as a photo or PDF, read by the AI before the week is drafted. ' +
+              'Requires `GEMINI_API_KEY`; without one it is ignored and the classes are simply not added.',
+            properties: {
+              name: { type: 'string', maxLength: 200 },
+              mimeType: { type: 'string', maxLength: 120, example: 'image/jpeg' },
+              data: { type: 'string', description: 'The file, base64-encoded and without a `data:` prefix.' },
+            },
+            required: ['name', 'mimeType', 'data'],
+          },
         },
         required: ['wake', 'sleep', 'persona', 'goals', 'essentials'],
       },
@@ -1139,25 +1188,40 @@ export const openApiDocument = {
           { $ref: '#/components/schemas/Profile' },
           {
             type: 'object',
-            properties: { created: { type: 'integer', description: 'Blocks the drafted week created (0 when the account already had events).' } },
+            properties: {
+              created: { type: 'integer', description: 'Blocks the drafted week created (0 when the account already had events).' },
+              classes: { type: 'integer', description: 'Class events imported from the timetable, if one was given.' },
+            },
             required: ['created'],
           },
         ],
       },
       TimetableInput: {
         type: 'object',
+        description: '`text` (a paste) or `file` (a photo or PDF) — at least one is required.',
         properties: {
           text: { type: 'string', maxLength: 20000, description: 'One line per class; unreadable lines are skipped.' },
+          file: {
+            type: 'object',
+            description:
+              'A photo or PDF of the timetable, read by the AI importer. Requires ' +
+              '`GEMINI_API_KEY`; without it the request answers 503.',
+            properties: {
+              name: { type: 'string', maxLength: 200 },
+              mimeType: { type: 'string', maxLength: 120, example: 'image/jpeg' },
+              data: { type: 'string', description: 'The file, base64-encoded and without a `data:` prefix.' },
+            },
+            required: ['name', 'mimeType', 'data'],
+          },
           replace: { type: 'boolean', description: 'Clear the account’s existing classes (and their ticks) first.' },
         },
-        required: ['text'],
       },
       TimetableResult: {
         type: 'object',
         properties: {
           created: { type: 'integer', description: 'Class events written.' },
           removed: { type: 'integer', description: 'Existing classes cleared by `replace`.' },
-          found: { type: 'integer', description: 'Classes the parser read out of the paste.' },
+          found: { type: 'integer', description: 'Classes read out of the paste or the upload.' },
         },
         required: ['created', 'removed', 'found'],
       },
