@@ -140,10 +140,10 @@
     left: 0;
     z-index: 10;
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     max-width: 720px;
     margin: auto;
-    padding: 9px 12px max(9px, env(safe-area-inset-bottom));
+    padding: 8px 8px max(8px, env(safe-area-inset-bottom));
     border-top: 1px solid var(--line);
     background: var(--background);
     pointer-events: auto;
@@ -155,12 +155,14 @@
     align-items: center;
     justify-content: center;
     gap: 4px;
-    min-height: 48px;
-    padding: 6px 0;
+    min-height: 56px;
+    padding: 0;
     border: 0;
+    border-radius: 14px;
     background: transparent;
     color: var(--muted);
-    font-size: 10px;
+    font-size: 12px;
+    font-weight: 500;
     pointer-events: auto;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
@@ -173,8 +175,7 @@
 
 .bottom-nav button:focus-visible {
     outline: 2px solid var(--primary);
-    outline-offset: 2px;
-    border-radius: 10px;
+    outline-offset: -2px;
 }
 
 .bottom-nav button.active {
@@ -182,86 +183,25 @@
     font-weight: 700;
 }
 
-.bottom-nav svg {
-    width: 19px;
-    height: 19px;
-}
-
-/* ───────────── Floating add button (Today + Week only) ───────────── */
-
-.fab {
-    position: fixed;
-    /* keep the button inside the centred 720px column on wide screens */
-    right: max(20px, calc(50vw - 340px));
-    bottom: calc(84px + env(safe-area-inset-bottom));
-    z-index: 20;
+.nav-icon-wrap {
     display: grid;
     place-items: center;
     width: 56px;
-    height: 56px;
-    border: 1px solid color-mix(in srgb, var(--primary) 55%, transparent);
-    border-radius: 50%;
-    background: var(--primary);
-    color: var(--background);
-    box-shadow:
-        0 1px 0 rgb(255 255 255 / .18) inset,
-        0 16px 30px -14px color-mix(in srgb, var(--primary) 80%, transparent);
-    transition: transform .14s ease, box-shadow .18s ease, background .18s ease;
-    -webkit-tap-highlight-color: transparent;
-    touch-action: manipulation;
-    animation: fab-in .26s cubic-bezier(.22, 1, .36, 1);
+    height: 30px;
+    border-radius: 999px;
+    transition: background-color .15s ease;
 }
 
-.fab:hover {
-    background: color-mix(in srgb, var(--primary) 88%, black);
+.bottom-nav button.active .nav-icon-wrap {
+    background: var(--primary-soft);
 }
 
-.fab:active {
-    transform: scale(.92);
+.bottom-nav svg {
+    width: 22px;
+    height: 22px;
 }
 
-.fab:focus-visible {
-    outline: 2px solid var(--primary);
-    outline-offset: 3px;
-}
-
-.fab svg {
-    width: 24px;
-    height: 24px;
-}
-
-@keyframes fab-in {
-    from {
-        opacity: 0;
-        transform: translateY(10px) scale(.9);
-    }
-
-    to {
-        opacity: 1;
-        transform: none;
-    }
-}
-
-/* ───────────── Reduced motion ───────────── */
-
-@media (prefers-reduced-motion: reduce) {
-
-    .icon-button,
-    .bottom-nav button {
-        transition: none;
-    }
-
-    .icon-button:active,
-    .bottom-nav button:active {
-        transform: none;
-    }
-
-    .fab {
-        animation: none;
-        transition: none;
-    }
-
-    .fab:active {
-        transform: none;
-    }
+/* the pill replaces the old dot indicator */
+.nav-pip {
+    display: none;
 }
