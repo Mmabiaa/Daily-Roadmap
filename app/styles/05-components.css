@@ -1379,6 +1379,18 @@
     font-size: 12px;
 }
 
+.review-stats .review-stat-label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.review-stat-label svg {
+    width: 14px;
+    height: 14px;
+    color: var(--primary);
+}
+
 .review-stats strong {
     display: block;
     margin-top: 4px;
@@ -1392,7 +1404,7 @@
     letter-spacing: -.04em;
 }
 
-.review-stat-wide small {
+.review-stats div small {
     display: block;
     margin-top: 5px;
     color: var(--muted);

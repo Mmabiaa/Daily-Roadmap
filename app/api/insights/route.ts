@@ -4,11 +4,10 @@ import { route } from '@/lib/api'
 import { getInsights } from '@/lib/insights'
 
 /**
- * What the signed-in account keeps and what slips, read from its own history.
+ * Weekly activity progress for the signed-in account.
  *
- * Read-only and computed on demand: it resolves past blocks and today's
- * elapsed blocks, then counts the ticks against them so the review page never
- * has to walk the schedule in the browser.
+ * Read-only and computed on demand: it resolves each scheduled occurrence in
+ * the current Monday-Sunday week and counts matching completion ticks.
  */
 export const GET = route({ failure: 'Failed to read your review' }, async ({ user }) =>
   NextResponse.json(await getInsights(user.id))

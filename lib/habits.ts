@@ -16,6 +16,7 @@ const HABITS = 'habits'
 const CHECKINS = 'habit_checkins'
 
 export const MAX_HABITS = 50
+const STREAK_HISTORY_WEEKS = 52
 type StoredHabit = Omit<HabitDoc, '_id'> & { _id: ObjectId }
 
 export type HabitSummary = {
@@ -25,6 +26,7 @@ export type HabitSummary = {
   targetPerWeek: number
   paused: boolean
   doneThisWeek: number
+  streakWeeks: number
   todayStatus: 'done' | 'skipped' | null
 }
 
@@ -68,21 +70,23 @@ export async function listHabits(ownerId: string, date?: string): Promise<{
   if (!isDate(anchor)) throw new ApiError(400, 'Use a real YYYY-MM-DD date')
 
   const weekStart = weekStartOf(anchor)
+  const historyStart = addDays(weekStart, -STREAK_HISTORY_WEEKS * 7)
   const db = await getDb()
   const [habits, checkins] = await Promise.all([
     db.collection<StoredHabit>(HABITS).find({ ownerId }).sort({ createdAt: 1 }).toArray(),
     db
       .collection(CHECKINS)
-      .find({ ownerId, date: { $gte: weekStart, $lte: anchor } })
+      .find({ ownerId, date: { $gte: historyStart, $lte: anchor } })
       .toArray(),
   ])
 
-  const doneByHabit = new Map<string, number>()
+  const doneByHabitWeek = new Map<string, number>()
   const statusByHabit = new Map<string, 'done' | 'skipped'>()
   for (const checkin of checkins) {
     const id = String(checkin.habitId)
     if (checkin.status === 'done') {
-      doneByHabit.set(id, (doneByHabit.get(id) ?? 0) + 1)
+      const key = `${id}:${weekStartOf(String(checkin.date))}`
+      doneByHabitWeek.set(key, (doneByHabitWeek.get(key) ?? 0) + 1)
     }
     if (checkin.date === anchor) {
       statusByHabit.set(id, checkin.status)
@@ -94,13 +98,23 @@ export async function listHabits(ownerId: string, date?: string): Promise<{
     weekStart,
     habits: habits.map((habit) => {
       const id = String(habit._id ?? '')
+      const currentWeekDone = doneByHabitWeek.get(`${id}:${weekStart}`) ?? 0
+      let streakWeek =
+        currentWeekDone >= habit.targetPerWeek ? weekStart : addDays(weekStart, -7)
+      let streakWeeks = 0
+      for (let i = 0; i < STREAK_HISTORY_WEEKS && streakWeek >= historyStart; i += 1) {
+        if ((doneByHabitWeek.get(`${id}:${streakWeek}`) ?? 0) < habit.targetPerWeek) break
+        streakWeeks += 1
+        streakWeek = addDays(streakWeek, -7)
+      }
       return {
         id,
         title: habit.title,
         category: habit.category,
         targetPerWeek: habit.targetPerWeek,
         paused: habit.paused,
-        doneThisWeek: doneByHabit.get(id) ?? 0,
+        doneThisWeek: currentWeekDone,
+        streakWeeks,
         todayStatus: statusByHabit.get(id) ?? null,
       }
     }),

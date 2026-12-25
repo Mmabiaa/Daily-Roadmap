@@ -114,7 +114,7 @@ export const openApiDocument = {
     { name: 'Progress', description: 'Per-user completion, reviews, energy and theme' },
     { name: 'Profile', description: 'The account’s own settings and guardrails' },
     { name: 'Habits', description: 'Flexible weekly goals and their check-ins' },
-    { name: 'Insights', description: 'What the account keeps and what slips, read from its own history' },
+    { name: 'Insights', description: 'Weekly activity completion and habit progress' },
     { name: 'Onboarding', description: 'Finishing the one-minute setup' },
     { name: 'Timetable', description: 'Importing a class timetable, and sharing it by code' },
     { name: 'Admin', description: 'Seeding and the production handover (guarded by a server secret)' },
@@ -641,15 +641,14 @@ export const openApiDocument = {
     '/api/insights': {
       get: {
         tags: ['Insights'],
-        summary: 'What the account keeps and what slips',
+        summary: 'Weekly activity progress',
         description:
-          'Reads the account’s own history: each event’s resolved occurrences on days that are ' +
-          'already over, plus today’s blocks whose scheduled end time has passed (up to 42 days, ' +
-          'never before the plan’s first day), against the ticks made on those days. Future and ' +
-          'in-progress blocks are excluded. An event has to have ' +
-          'come round at least twice before it is judged. "Strengths" are blocks ticked on at ' +
-          'least 70% of their days, "slips" those ticked on at most 34%; both are capped at ' +
-          'four. No AI is involved — every number comes from stored rows.',
+          'Counts all scheduled activity occurrences from Monday through Sunday in the account’s ' +
+          'timezone, including upcoming days, and divides completed occurrences by total scheduled ' +
+          'occurrences for the week. Includes weekly totals, per-day counts and per-activity counts. ' +
+          'Also includes the current streak of scheduled days with at least one completed activity. ' +
+          'Unscheduled days and an unfinished current day do not break the streak. Study blocks are ' +
+          'omitted for non-students.',
         responses: {
           200: {
             description: 'The account’s review',
@@ -1280,9 +1279,14 @@ export const openApiDocument = {
           targetPerWeek: { type: 'integer', minimum: 1, maximum: 7 },
           paused: { type: 'boolean' },
           doneThisWeek: { type: 'integer', minimum: 0 },
+          streakWeeks: {
+            type: 'integer',
+            minimum: 0,
+            description: 'Consecutive weeks meeting the target; an unfinished current week does not break the streak.',
+          },
           todayStatus: { type: 'string', enum: ['done', 'skipped'], nullable: true },
         },
-        required: ['id', 'title', 'category', 'targetPerWeek', 'paused', 'doneThisWeek', 'todayStatus'],
+        required: ['id', 'title', 'category', 'targetPerWeek', 'paused', 'doneThisWeek', 'streakWeeks', 'todayStatus'],
       },
       HabitList: {
         type: 'object',
@@ -1311,28 +1315,40 @@ export const openApiDocument = {
         },
         required: ['habitId', 'date', 'status'],
       },
-      InsightItem: {
+      WeeklyActivity: {
         type: 'object',
-        description: 'One block’s record across the review window.',
+        description: 'One activity’s completed occurrences against its scheduled occurrences this week.',
         properties: {
           eventId: { type: 'string' },
           title: { type: 'string' },
           category: { type: 'string', enum: categories },
-          occurred: { type: 'integer', description: 'Days it was scheduled on, excluding today.' },
-          done: { type: 'integer', description: 'Of those, how many were ticked.' },
-          rate: { type: 'number', description: '`done / occurred`, from 0 to 1.' },
+          scheduled: { type: 'integer' },
+          done: { type: 'integer' },
+          rate: { type: 'number', description: '`done / scheduled`, from 0 to 1.' },
         },
-        required: ['eventId', 'title', 'category', 'occurred', 'done', 'rate'],
+        required: ['eventId', 'title', 'category', 'scheduled', 'done', 'rate'],
+      },
+      WeeklyDay: {
+        type: 'object',
+        description: 'Scheduled and completed activity occurrences for one day in the current week.',
+        properties: {
+          date: { type: 'string', example: '2026-10-19' },
+          day: { type: 'string', enum: days },
+          scheduled: { type: 'integer' },
+          done: { type: 'integer' },
+          rate: { type: 'number', description: '`done / scheduled`, from 0 to 1.' },
+        },
+        required: ['date', 'day', 'scheduled', 'done', 'rate'],
       },
       Insights: {
         type: 'object',
         properties: {
           timezone: { type: 'string', example: 'Europe/London' },
-          today: { type: 'string', example: '2026-10-20' },
-          windowDays: { type: 'integer', description: 'How many days the analysis covers, before the plan’s own floor.' },
+          weekStart: { type: 'string', example: '2026-10-19', description: 'Monday of the current week.' },
+          weekEnd: { type: 'string', example: '2026-10-25', description: 'Sunday of the current week.' },
           totals: {
             type: 'object',
-            description: 'The window’s overall tally — every block occurrence, and the ticks on them.',
+            description: 'Weekly completion tally; `rate` is exactly `done / scheduled`.',
             properties: {
               scheduled: { type: 'integer' },
               done: { type: 'integer' },
@@ -1340,27 +1356,29 @@ export const openApiDocument = {
             },
             required: ['scheduled', 'done', 'rate'],
           },
-          weekdays: {
+          days: {
             type: 'array',
-            description: 'Per weekday, in week order — the days the account usually shows up.',
-            items: { $ref: '#/components/schemas/WeekdayStat' },
+            description: 'One daily count for each day in the Monday-Sunday week.',
+            items: { $ref: '#/components/schemas/WeeklyDay' },
           },
-          strengths: { type: 'array', items: { $ref: '#/components/schemas/InsightItem' }, description: 'Blocks ticked most reliably — what the account keeps.' },
-          slips: { type: 'array', items: { $ref: '#/components/schemas/InsightItem' }, description: 'Blocks ticked least — what slips.' },
-          tracked: { type: 'integer', description: 'How many blocks carried enough history to be judged.' },
+          activities: {
+            type: 'array',
+            description: 'One completed/total tally for each activity scheduled this week.',
+            items: { $ref: '#/components/schemas/WeeklyActivity' },
+          },
+          activeDayStreak: {
+            type: 'integer',
+            description: 'Consecutive scheduled days with at least one completed activity; unscheduled days and an unfinished current day are neutral.',
+          },
+          streakCapped: {
+            type: 'boolean',
+            description: 'True when the streak reaches the 42-day history limit and may be longer.',
+          },
         },
-        required: ['timezone', 'today', 'windowDays', 'totals', 'weekdays', 'strengths', 'slips', 'tracked'],
-      },
-      WeekdayStat: {
-        type: 'object',
-        description: 'How the account did on one weekday across the review window.',
-        properties: {
-          day: { type: 'string', enum: days },
-          scheduled: { type: 'integer', description: 'Block-occurrences that fell on this weekday, on days already over.' },
-          done: { type: 'integer' },
-          rate: { type: 'number', description: '`done / scheduled`, from 0 to 1 (`0` when nothing was scheduled).' },
-        },
-        required: ['day', 'scheduled', 'done', 'rate'],
+        required: [
+          'timezone', 'weekStart', 'weekEnd', 'totals', 'days', 'activities',
+          'activeDayStreak', 'streakCapped',
+        ],
       },
       OnboardingInput: {
         type: 'object',

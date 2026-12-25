@@ -18,6 +18,14 @@ export const PERSONA_OPTIONS: { id: Persona; label: string }[] = [
   { id: 'unemployed', label: 'Unemployed' },
 ]
 
+/** Study blocks are part of an automatic schedule only for students. */
+export function blocksForPersona<T extends { category: CategoryName }>(
+  blocks: T[],
+  persona: Persona | null | undefined
+): T[] {
+  return persona === 'student' ? blocks : blocks.filter((block) => block.category !== 'study')
+}
+
 /** The goals offered at the start. Any of them can be swapped in Settings. */
 export const GOAL_PRESETS = [
   'Wake on time',

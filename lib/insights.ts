@@ -1,82 +1,56 @@
 import { getDb } from './mongodb.ts'
-import { DAY_NAMES, type CategoryName, type DayName, type EventDoc } from './models.ts'
+import { type CategoryName, type DayName, type EventDoc } from './models.ts'
 import { normalizeEvents, resolveDay } from './resolver.ts'
-import { addDays, minutesOf, weekdayOf } from './schedule-time.ts'
+import { addDays, minutesOf, weekdayOf, weekStartOf } from './schedule-time.ts'
 import { planFloor, timezoneFor } from './schedule-service.ts'
 import { todayIn } from './timezone.ts'
-
-/**
- * What the account keeps, and what slips — read from its own history.
- *
- * Every count here is deterministic arithmetic over rows the app already
- * stores: elapsed event occurrences and the completions against them. No
- * model, no guesswork, and no number that cannot be traced back to a tick the
- * person made themselves.
- */
+import { profileFor } from './profile.ts'
+import { blocksForPersona } from './preferences.ts'
 
 const EVENTS = 'events'
 const COMPLETIONS = 'completions'
+const STREAK_WINDOW_DAYS = 42
 
-/** How much history to walk, once the plan is older than that. */
-const INSIGHT_DAYS = 42
-
-/**
- * How many times an event must have come round before its rate means anything.
- * One occurrence is a coin toss, not a habit, so it is never judged.
- */
-const MIN_OCCURRENCES = 2
-
-/** How often a block has to be done to count as a strength, and as a slip. */
-const STRENGTH_RATE = 0.7
-const SLIP_RATE = 0.34
-
-/** How many blocks each side of the review shows. */
-const PER_LIST = 4
-
-/** One block's record across the window. */
-export type InsightItem = {
+export type WeeklyActivity = {
   eventId: string
   title: string
   category: CategoryName
-  /** Elapsed days it was scheduled on. */
-  occurred: number
-  /** Of those, how many were ticked. */
+  scheduled: number
   done: number
-  /** `done / occurred`, from 0 to 1. */
   rate: number
 }
 
-/** How the account did on one weekday, across the window. */
-export type WeekdayStat = {
+export type WeeklyDay = {
+  date: string
   day: DayName
-  /** Block-occurrences that fell on this weekday and have elapsed. */
   scheduled: number
   done: number
-  /** `done / scheduled`, from 0 to 1 (`0` when nothing was scheduled). */
   rate: number
 }
 
 export type Insights = {
   timezone: string
-  today: string
-  /** How many days the analysis covers, before the plan's own floor. */
-  windowDays: number
-  /** The window's overall tally — every block occurrence, and the ticks on them. */
+  weekStart: string
+  weekEnd: string
   totals: { scheduled: number; done: number; rate: number }
-  /** Per weekday, in week order — the days the account usually shows up. */
-  weekdays: WeekdayStat[]
-  /** Blocks ticked most reliably — what the account keeps. */
-  strengths: InsightItem[]
-  /** Blocks ticked least — what slips. */
-  slips: InsightItem[]
-  /** How many blocks carried enough history to be judged. */
-  tracked: number
+  days: WeeklyDay[]
+  activities: WeeklyActivity[]
+  activeDayStreak: number
+  streakCapped: boolean
 }
 
 export async function getInsights(ownerId: string, now = new Date()): Promise<Insights> {
   const db = await getDb()
-  const timezone = await timezoneFor(ownerId)
+  const [timezone, profile] = await Promise.all([timezoneFor(ownerId), profileFor(ownerId)])
   const today = todayIn(timezone, now)
+  const weekStart = weekStartOf(today)
+  const weekEnd = addDays(weekStart, 6)
+  const streakStart = addDays(today, -STREAK_WINDOW_DAYS + 1)
+  const rangeStart = streakStart < weekStart ? streakStart : weekStart
+  const dates: string[] = []
+  for (let date = rangeStart; date <= weekEnd; date = addDays(date, 1)) dates.push(date)
+  const weekDates = Array.from({ length: 7 }, (_, index) => addDays(weekStart, index))
+  const weekDateSet = new Set(weekDates)
   const timeParts = new Intl.DateTimeFormat('en-US', {
     timeZone: timezone,
     hour: '2-digit',
@@ -87,116 +61,122 @@ export async function getInsights(ownerId: string, now = new Date()): Promise<In
     Number(timeParts.find((part) => part.type === 'hour')?.value ?? 0) * 60 +
     Number(timeParts.find((part) => part.type === 'minute')?.value ?? 0)
 
-  const events: EventDoc[] = normalizeEvents(
+  const allEvents: EventDoc[] = normalizeEvents(
     (await db.collection(EVENTS).find({ ownerId }).toArray()) as any
   )
-
-  // Do not reach back before the plan existed, or a weekly event with no start
-  // date would look like a month of misses.
+  const events = blocksForPersona(allEvents, profile.persona)
   const floor = planFloor(events, timezone)
-  let from = addDays(today, -INSIGHT_DAYS)
-  if (floor && floor > from) from = floor
+  const dayStats = new Map<string, Omit<WeeklyDay, 'rate'>>()
+  const occurrencesByDate = new Map<string, Set<string>>()
+  const activities = new Map<
+    string,
+    { title: string; category: CategoryName; dates: Set<string>; doneDates: Set<string> }
+  >()
 
-  // Record every occurrence on a past day, then add today's blocks only after
-  // their scheduled end. Future and in-progress blocks aren't misses.
-  const scheduled = new Map<string, { title: string; category: CategoryName; dates: Set<string> }>()
-  // The same walk, folded by weekday — how the account does on Mondays, and so on.
-  const byWeekday = new Map<DayName, { scheduled: number; done: number }>(
-    DAY_NAMES.map((day) => [day, { scheduled: 0, done: 0 }])
-  )
-  const addOccurrences = (date: string, elapsedOnly: boolean) => {
+  for (const date of dates) {
+    const day: Omit<WeeklyDay, 'rate'> = {
+      date,
+      day: weekdayOf(date),
+      scheduled: 0,
+      done: 0,
+    }
+    dayStats.set(date, day)
+
+    const occurrenceIds = new Set<string>()
+    occurrencesByDate.set(date, occurrenceIds)
     for (const block of resolveDay(events, date)) {
-      if (elapsedOnly) {
-        const start = minutesOf(block.start)
-        const end = minutesOf(block.end)
-        const endOfOccurrence = end < start ? end + 1440 : end
-        if (endOfOccurrence > currentMinute) continue
-      }
+      occurrenceIds.add(block.eventId)
+      day.scheduled += 1
+      if (!weekDateSet.has(date)) continue
 
-      byWeekday.get(weekdayOf(date))!.scheduled += 1
-      const entry = scheduled.get(block.eventId)
-      if (entry) entry.dates.add(date)
-      else
-        scheduled.set(block.eventId, {
+      const activity = activities.get(block.eventId)
+      if (activity) {
+        activity.dates.add(date)
+      } else {
+        activities.set(block.eventId, {
           title: block.title,
           category: block.category,
           dates: new Set([date]),
+          doneDates: new Set(),
         })
+      }
     }
   }
-  for (let date = from; date < today; date = addDays(date, 1)) {
-    addOccurrences(date, false)
-  }
-  addOccurrences(today, true)
 
   const rows = await db
     .collection(COMPLETIONS)
-    .find({ ownerId, date: { $gte: from, $lt: addDays(today, 1) } })
+    .find({ ownerId, date: { $gte: rangeStart, $lte: weekEnd } })
     .toArray()
 
-  const doneByEvent = new Map<string, number>()
+  const countedCompletions = new Set<string>()
   for (const row of rows) {
-    const id = String(row.eventId)
+    const eventId = String(row.eventId)
     const date = String(row.date)
-    const entry = scheduled.get(id)
-    // A completion counts only when the event actually occurred on that date.
-    if (!entry?.dates.has(date)) continue
-    doneByEvent.set(id, (doneByEvent.get(id) ?? 0) + 1)
-    byWeekday.get(weekdayOf(date))!.done += 1
+    const key = `${eventId}:${date}`
+    if (!occurrencesByDate.get(date)?.has(eventId) || countedCompletions.has(key)) continue
+
+    countedCompletions.add(key)
+    dayStats.get(date)!.done += 1
+    if (weekDateSet.has(date)) activities.get(eventId)!.doneDates.add(date)
   }
 
-  const items: InsightItem[] = []
-  for (const [eventId, entry] of scheduled) {
-    const occurred = entry.dates.size
-    if (occurred < MIN_OCCURRENCES) continue
-    // A completion can only be counted for a day the event came round.
-    const done = Math.min(doneByEvent.get(eventId) ?? 0, occurred)
-    items.push({
-      eventId,
-      title: entry.title,
-      category: entry.category,
-      occurred,
-      done,
-      rate: done / occurred,
-    })
-  }
-
-  const strengths = items
-    .filter((item) => item.rate >= STRENGTH_RATE)
-    .sort((a, b) => b.rate - a.rate || b.done - a.done)
-    .slice(0, PER_LIST)
-  const slips = items
-    .filter((item) => item.rate <= SLIP_RATE)
-    .sort((a, b) => a.rate - b.rate || b.occurred - a.occurred)
-    .slice(0, PER_LIST)
-
-  // The window in one line: everything that came round, and the ticks on it.
-  // Blocks too rare to be judged still count here — the tally is about the
-  // week, not about the ranking.
-  const weekdays: WeekdayStat[] = DAY_NAMES.map((day) => {
-    const stat = byWeekday.get(day)!
+  const days: WeeklyDay[] = weekDates.map((date) => {
+    const day = dayStats.get(date)!
     return {
-      day,
-      scheduled: stat.scheduled,
-      done: stat.done,
-      rate: stat.scheduled > 0 ? stat.done / stat.scheduled : 0,
+      ...day,
+      rate: day.scheduled > 0 ? day.done / day.scheduled : 0,
     }
   })
-  const totalsScheduled = weekdays.reduce((n, day) => n + day.scheduled, 0)
-  const totalsDone = weekdays.reduce((n, day) => n + day.done, 0)
+  const activityStats: WeeklyActivity[] = [...activities].map(([eventId, activity]) => {
+    const scheduled = activity.dates.size
+    const done = activity.doneDates.size
+    return {
+      eventId,
+      title: activity.title,
+      category: activity.category,
+      scheduled,
+      done,
+      rate: scheduled > 0 ? done / scheduled : 0,
+    }
+  })
+  const totals = days.reduce(
+    (result, day) => ({
+      scheduled: result.scheduled + day.scheduled,
+      done: result.done + day.done,
+    }),
+    { scheduled: 0, done: 0 }
+  )
+  const todayHasUnelapsedBlocks = resolveDay(events, today).some((block) => {
+    const start = minutesOf(block.start)
+    const end = minutesOf(block.end)
+    const endOfOccurrence = end < start ? end + 1440 : end
+    return endOfOccurrence > currentMinute
+  })
+  let activeDayStreak = 0
+  for (let date = today; date >= streakStart; date = addDays(date, -1)) {
+    if (floor && date < floor) break
+    const daily = dayStats.get(date)
+    if (!daily || daily.scheduled === 0) continue
+    if (daily.done > 0) {
+      activeDayStreak += 1
+      continue
+    }
+    if (date === today && todayHasUnelapsedBlocks) continue
+    break
+  }
 
   return {
     timezone,
-    today,
-    windowDays: INSIGHT_DAYS,
+    weekStart,
+    weekEnd,
     totals: {
-      scheduled: totalsScheduled,
-      done: totalsDone,
-      rate: totalsScheduled > 0 ? totalsDone / totalsScheduled : 0,
+      ...totals,
+      rate: totals.scheduled > 0 ? totals.done / totals.scheduled : 0,
     },
-    weekdays,
-    strengths,
-    slips,
-    tracked: items.length,
+    days,
+    activities: activityStats,
+    activeDayStreak,
+    streakCapped:
+      activeDayStreak === STREAK_WINDOW_DAYS && (!floor || floor < streakStart),
   }
 }

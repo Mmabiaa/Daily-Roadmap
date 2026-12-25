@@ -10,6 +10,7 @@ import { createHabit, deleteHabit, listHabits, setHabitCheckIn, updateHabit } fr
 import { ensureIndexes, getDb } from './mongodb.ts'
 import { accountKey, ipKey } from './rate-limit-policy.ts'
 import { profileFor, saveProfile } from './profile.ts'
+import { blocksForPersona } from './preferences.ts'
 import { recordFailure } from './rate-limit.ts'
 import type { EventInput } from './models.ts'
 import { draftStarterPlan } from './onboarding.ts'
@@ -88,13 +89,25 @@ describe('database-backed behaviour', { skip: skip && 'SKIP_INTEGRATION=1 is set
 
   describe('new-user starter schedule', () => {
     it('writes blocks that appear in the weekly schedule view', async () => {
-      const starter = draftStarterPlan({ wake: '06:30', sleep: '22:30' })
+      const starter = draftStarterPlan({ wake: '06:30', sleep: '22:30', persona: 'student' })
 
       const result = await importBlocks(owner, starter)
       const week = await getWeekView(owner, MONDAY)
 
       assert.equal(result.created, starter.length)
       assert.equal(week.days[0].blocks.length, starter.length)
+    })
+
+    it('omits study sessions from employed and unemployed automatic schedules', () => {
+      const student = draftStarterPlan({ wake: '06:30', sleep: '22:30', persona: 'student' })
+      const employed = draftStarterPlan({ wake: '06:30', sleep: '22:30', persona: 'employed' })
+      const unemployed = draftStarterPlan({ wake: '06:30', sleep: '22:30', persona: 'unemployed' })
+
+      assert.ok(student.some((block) => block.category === 'study'))
+      assert.equal(employed.some((block) => block.category === 'study'), false)
+      assert.equal(unemployed.some((block) => block.category === 'study'), false)
+      assert.equal(blocksForPersona(student, 'employed').some((block) => block.category === 'study'), false)
+      assert.equal(blocksForPersona(student, 'unemployed').some((block) => block.category === 'study'), false)
     })
   })
 
@@ -257,6 +270,22 @@ describe('database-backed behaviour', { skip: skip && 'SKIP_INTEGRATION=1 is set
       assert.equal(await db.collection('habits').countDocuments({ ownerId: owner }), 0)
       assert.equal(await db.collection('habit_checkins').countDocuments({ ownerId: owner }), 0)
     })
+
+    it('reports consecutive weeks that met the target and preserves an unfinished current week', async () => {
+      const habit = await createHabit(owner, {
+        title: 'Walk',
+        category: 'body',
+        targetPerWeek: 2,
+      })
+      for (const date of [MONDAY, addDays(MONDAY, 1), NEXT_MONDAY, addDays(NEXT_MONDAY, 1)]) {
+        await setHabitCheckIn(owner, { date, habitId: habit._id, status: 'done' })
+      }
+
+      const week = await listHabits(owner, SPLIT_MONDAY)
+
+      assert.equal(week.habits[0].doneThisWeek, 0)
+      assert.equal(week.habits[0].streakWeeks, 2)
+    })
   })
 
   describe('account data export', () => {
@@ -322,23 +351,116 @@ describe('database-backed behaviour', { skip: skip && 'SKIP_INTEGRATION=1 is set
   })
 
   describe('review stats', () => {
-    it("counts today's completed blocks without counting later blocks", async () => {
-      const completed = await createEvent(
+    it('counts weekly completions against all scheduled occurrences in the week', async () => {
+      const recurring = await createEvent(
         owner,
-        weekly({ title: 'Completed', start: '09:00', end: '10:00' })
+        weekly({
+          title: 'Recurring task',
+          repeat: { type: 'weekly', days: ['Mon', 'Wed', 'Fri'] },
+        })
       )
-      await createEvent(owner, weekly({ title: 'Later', start: '11:00', end: '12:00' }))
-      await setCompletion(owner, { date: MONDAY, eventId: completed._id, done: true })
+      await createEvent(owner, weekly({ title: 'Monday task', category: 'body' }))
+      const previousWeekTask = await createEvent(
+        owner,
+        weekly({
+          title: 'Previous week task',
+          startDate: '2026-10-12',
+          endDate: '2026-10-18',
+          repeat: { type: 'weekly', days: ['Sun'] },
+        })
+      )
+      await setCompletion(owner, {
+        date: '2026-10-18',
+        eventId: previousWeekTask._id,
+        done: true,
+      })
+      await setCompletion(owner, { date: MONDAY, eventId: recurring._id, done: true })
+
+      const stats = await getInsights(owner, new Date('2026-10-21T10:30:00Z'))
+
+      assert.equal(stats.weekStart, MONDAY)
+      assert.equal(stats.weekEnd, '2026-10-25')
+      assert.deepEqual(stats.totals, { scheduled: 4, done: 1, rate: 0.25 })
+      assert.deepEqual(stats.days[0], {
+        date: MONDAY,
+        day: 'Mon',
+        scheduled: 2,
+        done: 1,
+        rate: 0.5,
+      })
+      assert.deepEqual(stats.days[2], {
+        date: '2026-10-21',
+        day: 'Wed',
+        scheduled: 1,
+        done: 0,
+        rate: 0,
+      })
+      assert.deepEqual(
+        Object.fromEntries(
+          stats.activities.map(({ title, scheduled, done }) => [title, { scheduled, done }])
+        ),
+        {
+          'Recurring task': { scheduled: 3, done: 1 },
+          'Monday task': { scheduled: 1, done: 0 },
+        }
+      )
+      assert.equal(
+        stats.days.reduce((total, day) => total + day.scheduled, 0),
+        stats.totals.scheduled
+      )
+      assert.equal(
+        stats.days.reduce((total, day) => total + day.done, 0),
+        stats.totals.done
+      )
+      assert.equal(
+        stats.activities.reduce((total, activity) => total + activity.scheduled, 0),
+        stats.totals.scheduled
+      )
+      assert.equal(
+        stats.activities.reduce((total, activity) => total + activity.done, 0),
+        stats.totals.done
+      )
+    })
+
+    it("shows the completed-day streak while today's scheduled work is unfinished", async () => {
+      const yesterday = await createEvent(
+        owner,
+        weekly({
+          title: 'Yesterday',
+          startDate: '2026-10-18',
+          endDate: '2026-10-18',
+          repeat: { type: 'weekly', days: ['Sun'] },
+        })
+      )
+      const completedToday = await createEvent(
+        owner,
+        weekly({ title: 'Completed today', start: '09:00', end: '10:00' })
+      )
+      await createEvent(owner, weekly({ title: 'Later today', start: '11:00', end: '12:00' }))
+      await setCompletion(owner, { date: '2026-10-18', eventId: yesterday._id, done: true })
+      await setCompletion(owner, { date: MONDAY, eventId: completedToday._id, done: true })
+
+      const stats = await getInsights(owner, new Date('2026-10-19T10:30:00Z'))
+
+      assert.deepEqual(stats.totals, { scheduled: 2, done: 1, rate: 0.5 })
+      assert.equal(stats.activeDayStreak, 2)
+      assert.equal(stats.streakCapped, false)
+    })
+
+    it('excludes study blocks from non-student schedule progress', async () => {
+      await saveProfile(owner, { persona: 'employed' })
+      const study = await createEvent(owner, weekly({ title: 'Study session' }))
+      const exercise = await createEvent(
+        owner,
+        weekly({ title: 'Exercise', category: 'body' })
+      )
+      await setCompletion(owner, { date: MONDAY, eventId: study._id, done: true })
+      await setCompletion(owner, { date: MONDAY, eventId: exercise._id, done: true })
 
       const stats = await getInsights(owner, new Date('2026-10-19T10:30:00Z'))
 
       assert.deepEqual(stats.totals, { scheduled: 1, done: 1, rate: 1 })
-      assert.deepEqual(stats.weekdays[0], {
-        day: 'Mon',
-        scheduled: 1,
-        done: 1,
-        rate: 1,
-      })
+      assert.equal(stats.activities.some((activity) => activity.title === 'Study session'), false)
     })
   })
 

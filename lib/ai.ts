@@ -188,7 +188,7 @@ function draftPrompt(input: WeekDraftInput): string {
         .join('\n')
     : '- (no classes — build an ordinary day around the goals and the routine)'
 
-  return `You are a study and life coach drafting ONE repeatable week for a person.
+  return `You are a daily planning coach drafting ONE repeatable week for a person.
 
 What they told you:
 - Situation: ${input.persona}
@@ -200,14 +200,17 @@ on the calendar, so NEVER output them):
 ${classes}
 
 Return ONLY a JSON object, no prose and no code fences, in exactly this shape:
-{"blocks":[{"title":"Study: hardest course","category":"study","days":["Mon","Tue"],"start":"09:00","end":"10:00"}]}
+{"blocks":[{"title":"Breakfast","category":"eat","days":["Mon","Tue"],"start":"08:00","end":"08:30"}]}
 
 Rules:
 - "category" is one of: study, project, body, eat, people, rest, chores, sleep. Never "class".
+- Use "study" blocks only when the situation is student. Do not create study blocks
+  for employed or unemployed people.
 - "days" are three-letter codes from: Mon, Tue, Wed, Thu, Fri, Sat, Sun.
 - "start" and "end" are 24-hour HH:MM times and must differ.
-- Build the routine AROUND the classes: a study block after a class, meals at sensible
-  times, exercise and a project block where there is room, and a wind-down before sleep.
+- Build the routine AROUND the classes: for students, place study blocks around classes;
+  for everyone, include meals at sensible times, exercise and a project block where there
+  is room, and a wind-down before sleep.
   Never overlap a routine block with a fixed class.
 - 8 to 20 blocks in total, each repeated on the days it belongs to.
 - If you cannot build a week, return {"blocks":[]}.`

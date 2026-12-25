@@ -382,6 +382,13 @@ separate pass if you want the journal gone for good.
 - [x] Clarify that a habit has no time slot and that a flexible event is the choice for a scheduled activity.
 - [x] Fall back to the starter schedule if a generated draft contains no valid blocks, and verify starter blocks resolve in the week view.
 
+## Phase 11 — Persona-aware schedules and a fuller review
+
+- [x] Keep study sessions in automatic schedules and the Week view for students only; hide study blocks and totals for employed and unemployed accounts.
+- [x] Add a seven-day completion view and scheduled-day streak to Review, plus consecutive target weeks for each habit.
+- [x] Improve Settings cards with a responsive two-column layout; show the username in Profile and remove the editable name field.
+- [x] Test persona filtering, unfinished-day streak behavior, and weekly habit streaks.
+
 ---
 
 ## Deliberately left out

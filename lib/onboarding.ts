@@ -8,7 +8,7 @@
  * refusing the whole paste.
  */
 
-import type { CategoryName, DayName } from './models.ts'
+import type { CategoryName, DayName, Persona } from './models.ts'
 import { DAY_NAMES } from './models.ts'
 import { timeOf } from './schedule-time.ts'
 
@@ -72,15 +72,17 @@ const minutesOfTime = (time: string): number => {
 export function draftStarterPlan(input: {
   wake: string
   sleep: string
+  persona: Persona
 }): DraftBlock[] {
   const wake = minutesOfTime(input.wake)
   const sleep = minutesOfTime(input.sleep)
+  const steps = input.persona === 'student' ? STEPS : STEPS.filter((step) => step.category !== 'study')
 
   // The night's length, over midnight. A sleep time at or before the wake time
   // means the night starts today and ends tomorrow.
   const night = ((wake - sleep + 1440) % 1440) || 8 * 60
 
-  return STEPS.map((step) => {
+  return steps.map((step) => {
     const start =
       step.from === 'wake' ? wake + step.offset
         : step.from === 'sleep' ? sleep + step.offset

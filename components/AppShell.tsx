@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { days, type Category, type Day } from '@/lib/schedule'
 import type { Kind, Profile, Repeat } from '@/lib/models'
-import { dayFocus, lowEnergyRun } from '@/lib/preferences'
+import { blocksForPersona, dayFocus, lowEnergyRun } from '@/lib/preferences'
 import {
     dayStatus,
     type BlockView,
@@ -294,7 +294,7 @@ export function AppShell() {
     const activeDay: Day = view === 'today' && todayDay ? todayDay : selectedDay
     const day = week?.days[days.indexOf(activeDay)]
     const date = day?.date ?? ''
-    const blocks = day?.blocks ?? []
+    const blocks = blocksForPersona(day?.blocks ?? [], profile?.persona)
 
     // The week's headline is read from the day's own blocks and goals, so it
     // describes the account's plan rather than the seeded template it used to.
@@ -309,9 +309,11 @@ export function AppShell() {
         ? blocks.filter((b) => b.done).length / blocks.length
         : 0
 
-    const classHours = Math.round(
-        blocks.reduce((a, b) => a + (b.category === 'class' ? durationMinutes(b.start, b.end) : 0), 0) / 60 * 10
-    ) / 10
+    const classHours = profile?.persona === 'student'
+        ? Math.round(
+            blocks.reduce((a, b) => a + (b.category === 'class' ? durationMinutes(b.start, b.end) : 0), 0) / 60 * 10
+        ) / 10
+        : null
 
     const studyHours = Math.round(
         blocks.reduce((a, b) => a + (b.category === 'study' ? durationMinutes(b.start, b.end) : 0), 0) / 60 * 10
@@ -513,7 +515,7 @@ export function AppShell() {
                             }}
                             headline={headline}
                             classHours={classHours}
-                            studyHours={studyHours}
+                            studyHours={profile?.persona === 'student' ? studyHours : null}
                             onToggle={toggle}
                             onEdit={openEditEvent}
                         />

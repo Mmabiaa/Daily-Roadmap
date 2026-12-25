@@ -9,8 +9,8 @@ type Props = {
     selectedDay: Day
     setSelectedDay: (d: Day) => void
     headline: string
-    classHours: number
-    studyHours: number
+    classHours: number | null
+    studyHours: number | null
     onToggle: (i: number) => void
     onEdit: (block: BlockView) => void
 }
@@ -37,16 +37,22 @@ export function WeekView({
                 ))}
             </div>
 
-            <div className="week-summary">
-                <div>
-                    <span>Class hours</span>
-                    <strong>{classHours}h</strong>
+            {(classHours !== null || studyHours !== null) && (
+                <div className="week-summary">
+                    {classHours !== null && (
+                        <div>
+                            <span>Class hours</span>
+                            <strong>{classHours}h</strong>
+                        </div>
+                    )}
+                    {studyHours !== null && (
+                        <div>
+                            <span>Study hours</span>
+                            <strong>{studyHours}h</strong>
+                        </div>
+                    )}
                 </div>
-                <div>
-                    <span>Study hours</span>
-                    <strong>{studyHours}h</strong>
-                </div>
-            </div>
+            )}
 
             <section className="week-heading">
                 <div>

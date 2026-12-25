@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { aiEnabled, draftWeek, readTimetable } from '@/lib/ai'
 import { route } from '@/lib/api'
 import { OnboardingSchema, type OnboardingInput } from '@/lib/models'
+import { blocksForPersona } from '@/lib/preferences'
 import {
   draftStarterPlan,
   parseTimetable,
@@ -95,7 +96,8 @@ async function draftRoutine(
         sleep: body.sleep,
         classes,
       })
-      if (drafted.length > 0) return drafted
+      const eligible = blocksForPersona(drafted, body.persona)
+      if (eligible.length > 0) return eligible
     } catch (error) {
       console.error('Falling back to the fixed starter plan', error)
     }

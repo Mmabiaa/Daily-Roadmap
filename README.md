@@ -15,9 +15,10 @@ and every tick is private to the account that created it.
   done / to-go tally for the day.
 - **Habits** — flexible weekly goals with done, skipped, and paused states. Check
   them in on Today; an in-app prompt stays visible while one is unchecked.
-- **Week** — a seven-day overview with per-day completion.
-- **Review** — completion rate, the days you usually show up, what you keep
-  and what slips, plus a separate weekly habit-goal summary.
+- **Week** — a seven-day overview with per-day completion; study sessions and
+  study-hour totals appear for students only.
+- **Review** — current-week activity completion with completed/total counts,
+  an active-day streak, per-activity progress, and weekly habit goals.
 - **Data export** — download a private JSON copy of your account data from Settings.
 - **Timetable import** — paste your timetable, or upload a photo or PDF of it and let
   the AI read the classes out for you (students only).

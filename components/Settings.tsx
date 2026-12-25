@@ -153,7 +153,6 @@ export function Settings({ profile, onProfile, onToast, onSignOut, onImported }:
     // Persist the difference, once the typing pauses.
     useEffect(() => {
         const patch: ProfileUpdate = {}
-        if (draft.name !== profile.name) patch.name = draft.name
         if (draft.wake !== profile.wake) patch.wake = draft.wake
         if (draft.sleep !== profile.sleep) patch.sleep = draft.sleep
         if (draft.persona !== profile.persona) patch.persona = draft.persona
@@ -375,26 +374,13 @@ export function Settings({ profile, onProfile, onToast, onSignOut, onImported }:
     }
 
     const goalChoices = Array.from(new Set([...GOAL_PRESETS, ...draft.goals]))
-    const initial = (draft.name.trim() || account?.username || '').charAt(0).toUpperCase()
-
     return (
         <main className="content st-page">
-
             <div className="st-grid">
                 <div className="st-col">
-                    <Section icon={User} title="Profile" description="How you appear and where we reach you.">
-                        <label className="st-field">
-                            <span>Your name</span>
-                            <input
-                                value={draft.name}
-                                onChange={(e) => patch({ name: e.target.value })}
-                                placeholder="What should we call you?"
-                                maxLength={60}
-                            />
-                        </label>
-
-                        <Row title="Username">
-                            <span className="st-value">
+                    <Section icon={User} title="Profile" description="Your sign-in and contact details.">
+                        <Row title="Username" hint="Use this to sign in.">
+                            <span className="st-value st-username">
                                 <AtSign aria-hidden="true" />
                                 {account?.username ?? '…'}
                             </span>
