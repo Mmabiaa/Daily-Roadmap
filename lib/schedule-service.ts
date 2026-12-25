@@ -20,19 +20,15 @@ import getClientPromise, {
 } from './mongodb.ts'
 import {
   appliesOn,
-  comebacksFrom,
   conflicts,
   describeEvent,
-  essentialProgress,
   normalizeEvents,
   normalizeLegacyEvent,
   resolveDay,
   skippedOn,
-  streakFrom,
   type BlockView,
   type DayBlock,
   type DayView,
-  type StreakDay,
   type WeekView,
 } from './resolver.ts'
 import { addDays, dayBefore, isDate, overlaps, weekStartOf } from './schedule-time.ts'
@@ -103,9 +99,6 @@ async function withTransaction<T>(work: (session?: ClientSession) => Promise<T>)
   }
 }
 
-/** How far back the streak will look for a run, so a bad date cannot hang it. */
-const STREAK_LOOKBACK_DAYS = 400
-
 /** The fields a client may set, shared by create and edit. */
 type EventFields = {
   title: string
@@ -117,7 +110,6 @@ type EventFields = {
   startDate?: string
   endDate?: string
   note?: string
-  essential?: boolean
 }
 
 /** An event as the API returns it: ids as strings, no internal fields. */
@@ -131,10 +123,20 @@ export type SerializedEvent = {
   repeat: Repeat
   startDate?: string
   endDate?: string
-  essential: boolean
   exceptions: EventDoc['exceptions']
   source: Source
   note?: string
+}
+
+function serializeException(exception: EventException): EventException {
+  return {
+    date: exception.date,
+    ...(exception.skip !== undefined ? { skip: exception.skip } : {}),
+    ...(exception.start !== undefined ? { start: exception.start } : {}),
+    ...(exception.end !== undefined ? { end: exception.end } : {}),
+    ...(exception.title !== undefined ? { title: exception.title } : {}),
+    ...(exception.note !== undefined ? { note: exception.note } : {}),
+  }
 }
 
 function serializeEvent(event: EventDoc): SerializedEvent {
@@ -148,8 +150,7 @@ function serializeEvent(event: EventDoc): SerializedEvent {
     repeat: event.repeat,
     ...(event.startDate ? { startDate: event.startDate } : {}),
     ...(event.endDate ? { endDate: event.endDate } : {}),
-    essential: Boolean(event.essential),
-    exceptions: event.exceptions ?? [],
+    exceptions: (event.exceptions ?? []).map(serializeException),
     source: event.source ?? 'user',
     ...(event.note ? { note: event.note } : {}),
   }
@@ -188,7 +189,6 @@ function toStored(ownerId: string, fields: EventFields, source: Source) {
     repeat: fields.repeat,
     ...(fields.startDate ? { startDate: fields.startDate } : {}),
     ...(fields.endDate ? { endDate: fields.endDate } : {}),
-    essential: fields.essential ?? false,
     // A new event starts with no per-date changes; the server adds them later.
     exceptions: [],
     source,
@@ -320,7 +320,6 @@ export async function updateEvent(
       start: update.start,
       end: update.end,
       title: update.title,
-      essential: update.essential ?? false,
       ...(update.note ? { note: update.note } : {}),
     })
 
@@ -343,7 +342,6 @@ export async function updateEvent(
       ? { endDate: (update.endDate ?? event.endDate) as string }
       : {}),
     ...(update.note ? { note: update.note } : {}),
-    ...(update.essential !== undefined ? { essential: update.essential } : {}),
   }
 
   const stored = toStored(ownerId, fields, 'user')
@@ -493,14 +491,7 @@ function withDone(blocks: DayBlock[], done: Iterable<string>): BlockView[] {
   return blocks.map((block) => ({ ...block, done: ids.has(block.eventId) }))
 }
 
-/**
- * The earliest date the plan existed, which the streak and the review both
- * stop at.
- *
- * A weekly event with no start date has no first day of its own, so its
- * creation date stands in: neither count ever reaches back before the plan the
- * account actually made.
- */
+/** The earliest date the plan existed, used to bound review statistics. */
 export function planFloor(events: EventDoc[], timezone: string): string | null {
   let floor: string | null = null
   for (const event of events) {
@@ -514,83 +505,7 @@ export function planFloor(events: EventDoc[], timezone: string): string | null {
   return floor
 }
 
-/**
- * One row per day, from the streak's own floor up to today, newest first.
- *
- * The walk both `computeStreak` and `computeComebacks` need, kept in one place
- * so the two read the same days and cannot disagree about what a day held.
- */
-async function essentialDays(
-  ownerId: string,
-  timezone: string,
-  today: string,
-  all: EventDoc[]
-): Promise<{ days: StreakDay[]; floor: string | null }> {
-  const db = await getDb()
-  const floor = planFloor(all, timezone)
-  if (!floor) return { days: [], floor: null }
-
-  const from = addDays(today, -(STREAK_LOOKBACK_DAYS - 1)) > floor
-    ? addDays(today, -(STREAK_LOOKBACK_DAYS - 1))
-    : floor
-
-  const doneByDate = await completionsByDate(db, ownerId, from, today)
-
-  const days: StreakDay[] = []
-  for (let date = today; date >= from; date = addDays(date, -1)) {
-    const progress = essentialProgress(resolveDay(all, date), doneByDate.get(date) ?? [])
-    days.push({ date, ...progress })
-  }
-
-  return { days, floor }
-}
-
-/**
- * The streak and the comeback count, read from the resolver and the completions
- * store — never from the client's clock.
- *
- * Today is not over yet, so an unfinished essential today neither counts nor
- * breaks the run; the days before it still do, which is why the streak skips
- * today's row only while it is still incomplete.
- */
-export async function progressSummary(
-  ownerId: string,
-  timezone: string,
-  today: string,
-  events: EventDoc[]
-): Promise<{ streak: number; comebacks: number }> {
-  const { days, floor } = await essentialDays(ownerId, timezone, today, events)
-  if (!floor) return { streak: 0, comebacks: 0 }
-
-  const todayRow = days[0]
-  const startAt = todayRow && todayRow.essential > 0 && todayRow.done < todayRow.essential ? 1 : 0
-
-  return {
-    streak: streakFrom(days.slice(startAt), floor),
-    comebacks: comebacksFrom(days, floor),
-  }
-}
-
-/**
- * How many days in a row the owner finished every essential block.
- *
- * Kept as its own export because it is the rule the tests exercise directly;
- * it is exactly the streak half of `progressSummary`.
- */
-export async function computeStreak(
-  ownerId: string,
-  timezone: string,
-  today: string,
-  events?: EventDoc[]
-): Promise<number> {
-  const db = await getDb()
-  const all =
-    events ?? normalizeEvents((await db.collection(EVENTS).find({ ownerId }).toArray()) as any)
-
-  return (await progressSummary(ownerId, timezone, today, all)).streak
-}
-
-/** The blocks a date shows, with each one's ticked state, streak and comebacks. */
+/** The blocks a date shows, with each one's ticked state. */
 export async function getDayView(ownerId: string, date: string): Promise<DayView> {
   const db = await getDb()
   const timezone = await timezoneFor(ownerId)
@@ -598,14 +513,12 @@ export async function getDayView(ownerId: string, date: string): Promise<DayView
 
   const events = normalizeEvents((await db.collection(EVENTS).find({ ownerId }).toArray()) as any)
   const doneByDate = await completionsByDate(db, ownerId, date, date)
-  const progress = await progressSummary(ownerId, timezone, today, events)
 
   return {
     timezone,
     today,
     date,
     blocks: withDone(resolveDay(events, date), doneByDate.get(date) ?? []),
-    ...progress,
   }
 }
 
@@ -619,7 +532,6 @@ export async function getWeekView(ownerId: string, anchor: string): Promise<Week
   const weekStart = weekStartOf(anchor)
   const dates = Array.from({ length: 7 }, (_, index) => addDays(weekStart, index))
   const doneByDate = await completionsByDate(db, ownerId, dates[0], dates[6])
-  const progress = await progressSummary(ownerId, timezone, today, events)
 
   return {
     timezone,
@@ -629,7 +541,6 @@ export async function getWeekView(ownerId: string, anchor: string): Promise<Week
       date,
       blocks: withDone(resolveDay(events, date), doneByDate.get(date) ?? []),
     })),
-    ...progress,
   }
 }
 
@@ -641,7 +552,6 @@ export type BulkBlock = {
   start: string
   end: string
   repeat: { type: 'weekly'; days: DayName[] }
-  essential: boolean
 }
 
 /**

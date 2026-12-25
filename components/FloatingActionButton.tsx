@@ -8,7 +8,7 @@ interface FloatingActionButtonProps {
 
 export default function FloatingActionButton({ onClick }: FloatingActionButtonProps) {
   return (
-    <button type="button" className="fab" aria-label="Add event" onClick={onClick}>
+    <button type="button" className="fab" aria-label="Add to your plan" onClick={onClick}>
       <Plus aria-hidden="true" />
     </button>
   )

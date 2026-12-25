@@ -31,9 +31,9 @@ what is new. Kept deliberately short: one line per item, plain words.
 
 ## Screens already wired
 
-- [x] **Today** — hero card, progress ring, "happening now" strip, timeline, tick-off, minimum toggle
-- [x] **Week** — day tabs, class/study hours, minimum toggle, timeline
-- [x] **Review** — three weekly prompts, saved to the account
+- [x] **Today** — hero card, progress ring, "happening now" strip, timeline, tick-off
+- [x] **Week** — day tabs, class/study hours, timeline
+- [x] **Review** — schedule statistics and separate weekly habit progress
 - [x] **Focus mode** — full-screen block + 50-minute timer
 - [x] **Event form** — add/edit one day or future days, delete
 
@@ -62,7 +62,7 @@ what is new. Kept deliberately short: one line per item, plain words.
       timetable tools, sign out (`components/Settings.tsx`)
 - [x] **Account details** — name, username, email and time zone, read and saved
       with `GET`/`PATCH /api/account` (a taken email answers `409`)
-- [x] **Review insights** — completion rate, streak, per-weekday rates, and what the
+- [x] **Review insights** — completion rate, per-weekday rates, and what the
       account keeps and what slips, read from its own last 42 days
       (`lib/insights.ts`, `GET /api/insights`), no AI
 - [x] `app/styles/09-screens.css` — styles for the new screens, in the app's tokens
@@ -309,6 +309,78 @@ The `reviews` field is still saved and synced by `AppShell`, but nothing writes
 to it now that the prompts are gone. It is left in place — dormant, not harmful
 — and can be dropped from the client, the progress API and the model in a
 separate pass if you want the journal gone for good.
+
+---
+
+## Phase 6 — Flexible habit goals and data portability
+
+- [x] `lib/models.ts`, `lib/habits.ts` and the habit API routes — add flexible
+      weekly goals with 1–7 targets, separate from time-bound schedule blocks.
+      Habits can be marked done or skipped, paused/resumed, and deleted with
+      their check-in history. Future check-ins and check-ins on paused habits
+      are refused.
+- [x] `components/HabitTracker.tsx` — add and track habits from Today, with
+      weekly progress and clear actions for completion, skipping, pausing and
+      deletion.
+- [x] `components/Review.tsx` — show active habit targets separately from
+      schedule statistics, including for accounts with no schedule history.
+      The Review screen remains read-only and does not restore journaling.
+- [x] `lib/account-export.ts` and `/api/account/export` — download the signed-in
+      account’s profile, schedule, completions, progress, habits and check-ins
+      as private JSON. Records are user-scoped; credentials and internal
+      ownership fields are omitted.
+- [x] `components/Settings.tsx` — add a JSON export download with visible
+      success and error feedback.
+- [x] `lib/openapi.ts`, `README.md` and `FEATURE_ROADMAP.md` — document the
+      habit endpoints and data export; mark the delivered priorities.
+- [x] `lib/integration.test.ts` — cover weekly habit tracking and export
+      ownership/credential exclusion.
+- [x] Review insights count today’s blocks only after their scheduled end time,
+      so production progress reflects completed tasks without counting future
+      or in-progress blocks.
+
+---
+
+## Phase 7 — A three-step creation flow
+
+- [x] `components/EventFormModal.tsx` — guide creation through separate cards:
+      choose **Fixed event**, **Flexible event**, or **Habit**; enter the title,
+      category and (for events) time; then set event recurrence or the habit's
+      weekly target. Existing event editing stays available.
+- [x] `components/HabitTracker.tsx` / `TodayView.tsx` — remove habit creation
+      from the home screen while keeping habit check-ins and weekly progress.
+- [x] Remove the Note field from event create/edit forms without discarding
+      notes already saved on existing events.
+- [x] `components/AppShell.tsx` — refresh habit progress after creating one
+      through the shared add flow.
+- [x] `components/Review.tsx` — separate schedule-block statistics from weekly
+      habit goals, show the week being reviewed, and keep Review read-only.
+
+---
+
+## Phase 8 — Clearer, lower-friction onboarding
+
+- [x] `components/Onboarding.tsx` — label the final step as a setup review and
+      explain that the week is drafted after starting the plan.
+- [x] `lib/models.ts` and `lib/openapi.ts` — allow an empty Minimum day
+      selection so people can mark essential blocks later.
+- [x] `lib/models.test.ts` — verify skipped and valid Minimum day selections,
+      and reject incomplete selections.
+
+## Phase 9 — Goals without a Minimum-day layer
+
+- [x] Keep timetable setup optional with short instructions and an always-available Continue action.
+- [x] Show selectable goals in a compact two-column card grid.
+- [x] Use only Employed, Student, and Unemployed for the situation choice; map older persona values to Employed.
+- [x] Remove Minimum-day essentials, filtering, streaks, and comeback counters from the active product and API. Existing legacy database fields are ignored rather than destructively migrated.
+- [x] Keep goals as the single priority concept across onboarding, settings, and plan generation.
+
+## Phase 10 — Make schedules and habits visible
+
+- [x] Render the habit check-in panel on Today; habits remain weekly goals, separate from timed schedule events.
+- [x] Show an in-app Today prompt while any active habit is unchecked; no timed or background notification is sent.
+- [x] Clarify that a habit has no time slot and that a flexible event is the choice for a scheduled activity.
+- [x] Fall back to the starter schedule if a generated draft contains no valid blocks, and verify starter blocks resolve in the week view.
 
 ---
 

@@ -5,11 +5,9 @@ import type { EventDoc } from './models.ts'
 import { weekdayOf } from './schedule-time.ts'
 import {
   dayStatus,
-  essentialProgress,
   normalizeEvents,
   normalizeLegacyEvent,
   resolveDay,
-  streakFrom,
   type DayBlock,
 } from './resolver.ts'
 
@@ -24,7 +22,6 @@ function event(over: Partial<EventDoc> = {}): EventDoc {
     start: '09:00',
     end: '10:00',
     repeat: { type: 'weekly', days: ['Mon'] },
-    essential: false,
     exceptions: [],
     source: 'user',
     ...over,
@@ -40,7 +37,6 @@ function block(over: Partial<DayBlock> = {}): DayBlock {
     kind: 'fixed',
     start: '09:00',
     end: '10:00',
-    essential: false,
     source: 'user',
     ...over,
   }
@@ -100,15 +96,14 @@ test('a skip exception hides the event on that date only', () => {
   assert.equal(resolveDay(events, '2026-10-26').length, 1)
 })
 
-test('an override exception replaces times, title, note and essential', () => {
+test('an override exception replaces times, title, and note', () => {
   const events = [
     event({
       title: 'Class',
-      essential: true,
       start: '09:00',
       end: '10:00',
       exceptions: [
-        { date: MONDAY, start: '11:00', end: '12:30', title: 'Class (moved)', essential: false, note: 'Room 4' },
+        { date: MONDAY, start: '11:00', end: '12:30', title: 'Class (moved)', note: 'Room 4' },
       ],
     }),
   ]
@@ -116,7 +111,6 @@ test('an override exception replaces times, title, note and essential', () => {
   assert.equal(resolved.title, 'Class (moved)')
   assert.equal(resolved.start, '11:00')
   assert.equal(resolved.end, '12:30')
-  assert.equal(resolved.essential, false)
   assert.equal(resolved.note, 'Room 4')
 })
 
@@ -157,13 +151,12 @@ test('blocks with the same start time keep a stable order: createdAt, then id', 
 })
 
 test('a legacy row is read as a weekly event with its old end', () => {
-  const legacy = { _id: 'l1', userId: 'u1', day: 'Mon', time: '09:00', title: 'Old', category: 'class', essential: true }
+  const legacy = { _id: 'l1', userId: 'u1', day: 'Mon', time: '09:00', title: 'Old', category: 'class' }
   const [doc] = normalizeEvents([legacy])
   assert.equal(doc.ownerId, 'u1')
   assert.equal(doc.start, '09:00')
   assert.deepEqual(doc.repeat, { type: 'weekly', days: ['Mon'] })
   assert.equal(doc.kind, 'fixed')
-  assert.equal(doc.essential, true)
 })
 
 test('a legacy row takes its end from the next block, and the last from LAST_WAKE', () => {
@@ -244,85 +237,4 @@ test('dayStatus picks the latest-starting block when several overlap', () => {
 test('dayStatus prefers a later start over an earlier one still running', () => {
   const blocks = [block({ eventId: 'long', start: '08:00', end: '12:00' }), block({ eventId: 'short', start: '09:00', end: '10:00' })]
   assert.equal(dayStatus(blocks, 9 * 60 + 30).current?.eventId, 'short')
-})
-
-test('essentialProgress counts only essential blocks that are ticked', () => {
-  const blocks = [
-    block({ eventId: 'a', essential: true }),
-    block({ eventId: 'b', essential: true }),
-    block({ eventId: 'c', essential: false }),
-  ]
-  assert.deepEqual(essentialProgress(blocks, ['a', 'c']), { essential: 2, done: 1 })
-  assert.deepEqual(essentialProgress(blocks, []), { essential: 2, done: 0 })
-})
-
-test('streakFrom is zero for a brand-new account with nothing essential', () => {
-  assert.equal(streakFrom([]), 0)
-  assert.equal(
-    streakFrom([
-      { date: TUESDAY, essential: 0, done: 0 },
-      { date: MONDAY, essential: 0, done: 0 },
-    ]),
-    0
-  )
-})
-
-test('streakFrom skips a neutral day without breaking the run', () => {
-  assert.equal(
-    streakFrom([
-      { date: '2026-10-21', essential: 3, done: 3 },
-      { date: TUESDAY, essential: 0, done: 0 },
-      { date: MONDAY, essential: 2, done: 2 },
-    ]),
-    2
-  )
-})
-
-test('streakFrom resets on a missed essential day', () => {
-  assert.equal(
-    streakFrom([
-      { date: '2026-10-21', essential: 2, done: 2 },
-      { date: TUESDAY, essential: 2, done: 1 },
-      { date: MONDAY, essential: 2, done: 2 },
-    ]),
-    1
-  )
-})
-
-test('streakFrom counts a fully ticked day and stops at an unfinished one', () => {
-  assert.equal(
-    streakFrom([
-      { date: '2026-10-21', essential: 1, done: 1 },
-      { date: TUESDAY, essential: 1, done: 1 },
-      { date: MONDAY, essential: 1, done: 0 },
-    ]),
-    2
-  )
-})
-
-test('streakFrom never looks back before the account had its first event', () => {
-  assert.equal(
-    streakFrom(
-      [
-        { date: '2026-10-21', essential: 1, done: 1 },
-        { date: TUESDAY, essential: 1, done: 1 },
-        { date: MONDAY, essential: 1, done: 1 },
-      ],
-      TUESDAY
-    ),
-    2
-  )
-})
-
-test('streakFrom stops at the floor even when older days were complete', () => {
-  assert.equal(
-    streakFrom(
-      [
-        { date: TUESDAY, essential: 1, done: 1 },
-        { date: MONDAY, essential: 1, done: 1 },
-      ],
-      TUESDAY
-    ),
-    1
-  )
 })

@@ -7,6 +7,7 @@ import {
     Check,
     Clock,
     Copy,
+    Download,
     Globe,
     LogOut,
     Mail,
@@ -139,6 +140,7 @@ export function Settings({ profile, onProfile, onToast, onSignOut, onImported }:
     const [email, setEmail] = useState('')
     const [zones, setZones] = useState<string[]>([])
     const [accountBusy, setAccountBusy] = useState('')
+    const [exporting, setExporting] = useState(false)
 
     const [table, setTable] = useState('')
     const [upload, setUpload] = useState<{ name: string; mimeType: string; data: string } | null>(null)
@@ -229,6 +231,30 @@ export function Settings({ profile, onProfile, onToast, onSignOut, onImported }:
             setEmail(account.email)
         } finally {
             setAccountBusy('')
+        }
+    }
+
+    const exportData = async () => {
+        if (exporting) return
+        setExporting(true)
+        try {
+            const response = await fetch('/api/account/export', { cache: 'no-store' })
+            if (!response.ok) {
+                const data = await response.json().catch(() => ({}))
+                throw new Error(data.error || 'We could not export your data')
+            }
+
+            const url = URL.createObjectURL(await response.blob())
+            const link = document.createElement('a')
+            link.href = url
+            link.download = `daily-roadmap-${new Date().toISOString().slice(0, 10)}.json`
+            link.click()
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+            onToast('Your data export is downloading', 'success')
+        } catch (error) {
+            onToast(error instanceof Error ? error.message : 'We could not export your data')
+        } finally {
+            setExporting(false)
         }
     }
 
@@ -460,9 +486,9 @@ export function Settings({ profile, onProfile, onToast, onSignOut, onImported }:
                         </Row>
                     </Section>
 
-                    <Section icon={Sparkles} title="Your focus" description="Shapes the kind of day we plan with you.">
+                    <Section icon={Sparkles} title="Your focus" description="Choose your situation and goals.">
                         <label className="st-field">
-                            <span>Kind of day</span>
+                            <span>Situation</span>
                             <select
                                 value={draft.persona}
                                 onChange={(e) => patch({ persona: e.target.value as Persona })}
@@ -498,9 +524,9 @@ export function Settings({ profile, onProfile, onToast, onSignOut, onImported }:
                     <Section
                         icon={Bell}
                         title="Reminders"
-                        description="Shown inside the app while it is open — no notifications to allow."
+                        description="Timed block nudges and habit prompts appear in the app only."
                     >
-                        <Row title="Nudge me before a block" hint="A quiet heads-up when something is about to start.">
+                        <Row title="Nudge me before a timed block" hint="Habit check-ins are prompted separately on Today.">
                             <Switch
                                 on={draft.reminders.enabled}
                                 label="Reminders"
@@ -640,6 +666,21 @@ export function Settings({ profile, onProfile, onToast, onSignOut, onImported }:
                     )}
                 </div>
             </div>
+
+            <Section
+                icon={Download}
+                title="Your data"
+                description="Download a private copy of your schedule and progress."
+            >
+                <button
+                    type="button"
+                    className="st-button st-button-quiet"
+                    onClick={() => void exportData()}
+                    disabled={exporting}
+                >
+                    {exporting ? 'Preparing export…' : 'Download JSON export'}
+                </button>
+            </Section>
 
             <button type="button" className="st-signout" onClick={onSignOut}>
                 <LogOut aria-hidden="true" />

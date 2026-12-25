@@ -11,18 +11,17 @@ const block = (over: Record<string, unknown> = {}) => ({
   days: ['Mon'],
   start: '09:00',
   end: '10:00',
-  essential: false,
   ...over,
 })
 
 const reply = (blocks: unknown[]) => JSON.stringify({ blocks })
 
 test('a usable reply becomes flexible weekly blocks', () => {
-  const blocks = blocksFromJson(reply([block({ essential: true, days: ['Mon', 'Wed'] })]))
+  const blocks = blocksFromJson(reply([block({ days: ['Mon', 'Wed'], essential: true })]))
   assert.equal(blocks.length, 1)
   assert.equal(blocks[0].kind, 'flexible')
   assert.equal(blocks[0].category, 'study')
-  assert.equal(blocks[0].essential, true)
+  assert.equal('essential' in blocks[0], false)
   assert.deepEqual(blocks[0].repeat, { type: 'weekly', days: ['Mon', 'Wed'] })
 })
 

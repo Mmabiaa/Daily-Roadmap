@@ -22,7 +22,6 @@ import { TodayView } from './TodayView'
 import { Topbar } from './Topbar'
 import { WeekView } from './WeekView'
 import { Toast } from './Toast'
-import { Confetti } from './Confetti'
 import FloatingActionButton from './FloatingActionButton'
 import EventFormModal, { type EditTarget } from './EventFormModal'
 
@@ -38,7 +37,6 @@ type ListedEvent = {
     kind: Kind
     start: string
     end: string
-    essential: boolean
     repeat: Repeat
     startDate?: string
     endDate?: string
@@ -96,7 +94,6 @@ function ScheduleErrorState({ onRetry }: { onRetry: () => void }) {
 export function AppShell() {
     const [view, setView] = useState<View>('today')
     const [selectedDay, setSelectedDay] = useState<Day>('Mon')
-    const [minimum, setMinimum] = useState(false)
     const [reviews, setReviews] = useState<Record<string, string[]>>({})
     const [energy, setEnergy] = useState<Record<string, 'low' | 'okay' | 'high'>>({})
     const [now, setNow] = useState<Date | null>(null)
@@ -106,7 +103,6 @@ export function AppShell() {
     const [timer, setTimer] = useState(50 * 60)
     const [timerRunning, setTimerRunning] = useState(false)
     const [toast, setToast] = useState<{ message: string; tone?: 'success' | 'info' } | null>(null)
-    const [celebrate, setCelebrate] = useState(false)
     // The account's own choices — wake/sleep, its goals and the reminder rule.
     // Loaded alongside the schedule; the Settings screen reads it, and
     // reminders follow it.
@@ -119,6 +115,8 @@ export function AppShell() {
     const [eventsError, setEventsError] = useState(false)
     const [formOpen, setFormOpen] = useState(false)
     const [editTarget, setEditTarget] = useState<EditTarget | null>(null)
+    const [formInstance, setFormInstance] = useState(0)
+    const [habitRefreshToken, setHabitRefreshToken] = useState(0)
 
     // Progress lives in the database. `loaded` gates persistence until the
     // initial fetch resolves; `saved` is the last snapshot written to the API.
@@ -297,7 +295,6 @@ export function AppShell() {
     const day = week?.days[days.indexOf(activeDay)]
     const date = day?.date ?? ''
     const blocks = day?.blocks ?? []
-    const shown = minimum ? blocks.filter((b) => b.essential) : blocks
 
     // The week's headline is read from the day's own blocks and goals, so it
     // describes the account's plan rather than the seeded template it used to.
@@ -312,13 +309,6 @@ export function AppShell() {
         ? blocks.filter((b) => b.done).length / blocks.length
         : 0
 
-    // A day only counts once it has essentials; an empty schedule must not read
-    // as "everything done" (every() on an empty list is true).
-    const essentials = blocks.filter((b) => b.essential)
-    const essentialDone = essentials.length > 0 && essentials.every((b) => b.done)
-
-    const streak = week?.streak ?? 0
-
     const classHours = Math.round(
         blocks.reduce((a, b) => a + (b.category === 'class' ? durationMinutes(b.start, b.end) : 0), 0) / 60 * 10
     ) / 10
@@ -329,7 +319,6 @@ export function AppShell() {
 
     const focusBlock: DayBlock | undefined = status.current ?? blocks[0]
 
-    const comebacks = week?.comebacks ?? 0
     const todayDate = week?.today ?? ''
     const energyToday = todayDate ? energy[todayDate] ?? null : null
     const lowRun = todayDate ? lowEnergyRun(energy, todayDate) : 0
@@ -373,9 +362,6 @@ export function AppShell() {
         haptic(6)
         const done = !block.done
         markDone(date, block.eventId, done)
-        if (done && block.essential) {
-            setToast({ message: 'Essential done · nice', tone: 'success' })
-        }
         void (async () => {
             try {
                 const res = await fetch('/api/completions', {
@@ -417,6 +403,7 @@ export function AppShell() {
 
     const openNewEvent = () => {
         haptic(6)
+        setFormInstance((value) => value + 1)
         setEditTarget(null)
         setFormOpen(true)
     }
@@ -427,6 +414,7 @@ export function AppShell() {
         const source = events?.find((e) => e._id === block.eventId)
         if (!source || !date) return
         haptic(6)
+        setFormInstance((value) => value + 1)
         setEditTarget({
             id: block.eventId,
             date,
@@ -435,7 +423,6 @@ export function AppShell() {
             kind: block.kind,
             start: block.start,
             end: block.end,
-            essential: block.essential,
             note: block.note,
             repeat: source.repeat,
             startDate: source.startDate,
@@ -443,16 +430,6 @@ export function AppShell() {
         })
         setFormOpen(true)
     }
-
-    // Celebrate when essential day complete
-    useEffect(() => {
-        if (!mounted) return
-        if (essentialDone && view === 'today' && completion > 0) {
-            setCelebrate(true)
-            const id = setTimeout(() => setCelebrate(false), 1600)
-            return () => clearTimeout(id)
-        }
-    }, [essentialDone, completion, mounted, view])
 
     // Only compute the formatted subtitle AFTER mount to avoid locale/time mismatch
     const subtitle =
@@ -512,16 +489,13 @@ export function AppShell() {
                         <ScheduleSkeleton />
                     ) : view === 'today' ? (
                         <TodayView
+                            date={date}
+                            habitRefreshToken={habitRefreshToken}
                             blocks={blocks}
-                            shown={shown}
                             completion={completion}
-                            streak={streak}
-                            comebacks={comebacks}
                             current={status.current}
                             next={status.next}
                             minutesLeft={status.minutesLeft}
-                            minimum={minimum}
-                            setMinimum={setMinimum}
                             onToggle={toggle}
                             onEdit={openEditEvent}
                             energyToday={energyToday}
@@ -532,7 +506,6 @@ export function AppShell() {
                     ) : (
                         <WeekView
                             blocks={blocks}
-                            shown={shown}
                             selectedDay={selectedDay}
                             setSelectedDay={(d) => {
                                 haptic(5)
@@ -541,9 +514,6 @@ export function AppShell() {
                             headline={headline}
                             classHours={classHours}
                             studyHours={studyHours}
-                            essentialDone={essentialDone}
-                            minimum={minimum}
-                            setMinimum={setMinimum}
                             onToggle={toggle}
                             onEdit={openEditEvent}
                         />
@@ -562,21 +532,27 @@ export function AppShell() {
             </div>
 
             {toast && <Toast message={toast.message} tone={toast.tone} />}
-            {celebrate && <Confetti />}
 
             {!lockIn && (view === 'today' || view === 'week') && (
                 <FloatingActionButton onClick={openNewEvent} />
             )}
 
             <EventFormModal
+                key={formInstance}
                 isOpen={formOpen}
                 onClose={() => setFormOpen(false)}
-                onSave={() => {
+                onSave={(kind) => {
                     setToast({
-                        message: editTarget ? 'Event updated' : 'Event added',
+                        message:
+                            kind === 'habit'
+                                ? 'Habit added'
+                                : editTarget
+                                  ? 'Event updated'
+                                  : 'Event added',
                         tone: 'success',
                     })
-                    loadSchedule()
+                    if (kind === 'habit') setHabitRefreshToken((value) => value + 1)
+                    else loadSchedule()
                 }}
                 event={editTarget}
                 defaultDay={activeDay}

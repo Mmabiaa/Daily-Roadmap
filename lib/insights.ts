@@ -2,7 +2,7 @@ import { getDb } from './mongodb.ts'
 import { DAY_NAMES, type CategoryName, type DayName, type EventDoc } from './models.ts'
 import { normalizeEvents, resolveDay } from './resolver.ts'
 import { addDays, minutesOf, weekdayOf } from './schedule-time.ts'
-import { planFloor, progressSummary, timezoneFor } from './schedule-service.ts'
+import { planFloor, timezoneFor } from './schedule-service.ts'
 import { todayIn } from './timezone.ts'
 
 /**
@@ -61,8 +61,6 @@ export type Insights = {
   today: string
   /** How many days the analysis covers, before the plan's own floor. */
   windowDays: number
-  streak: number
-  comebacks: number
   /** The window's overall tally — every block occurrence, and the ticks on them. */
   totals: { scheduled: number; done: number; rate: number }
   /** Per weekday, in week order — the days the account usually shows up. */
@@ -93,8 +91,8 @@ export async function getInsights(ownerId: string, now = new Date()): Promise<In
     (await db.collection(EVENTS).find({ ownerId }).toArray()) as any
   )
 
-  // Neither this walk nor the streak should reach back before the plan existed,
-  // or a weekly event with no start date would look like a month of misses.
+  // Do not reach back before the plan existed, or a weekly event with no start
+  // date would look like a month of misses.
   const floor = planFloor(events, timezone)
   let from = addDays(today, -INSIGHT_DAYS)
   if (floor && floor > from) from = floor
@@ -163,8 +161,6 @@ export async function getInsights(ownerId: string, now = new Date()): Promise<In
     })
   }
 
-  const { streak, comebacks } = await progressSummary(ownerId, timezone, today, events)
-
   const strengths = items
     .filter((item) => item.rate >= STRENGTH_RATE)
     .sort((a, b) => b.rate - a.rate || b.done - a.done)
@@ -193,8 +189,6 @@ export async function getInsights(ownerId: string, now = new Date()): Promise<In
     timezone,
     today,
     windowDays: INSIGHT_DAYS,
-    streak,
-    comebacks,
     totals: {
       scheduled: totalsScheduled,
       done: totalsDone,

@@ -74,7 +74,6 @@ export async function seedDatabase() {
           start: block.time,
           end: legacyEnd(block.time, blocks[i + 1]?.time),
           repeat: { type: 'weekly', days: [day] },
-          essential: Boolean(block.essential),
           exceptions: [],
           source: 'seed',
           ...(block.note ? { note: block.note } : {}),

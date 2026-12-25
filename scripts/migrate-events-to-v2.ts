@@ -176,12 +176,9 @@ async function main(): Promise<void> {
               start: event.start,
               end: event.end,
               repeat: event.repeat,
-              essential: Boolean(event.essential),
               exceptions: event.exceptions ?? [],
               source: 'migration',
-              // A legacy row carries no creation date of its own, and the streak
-              // must never be counted back before the plan existed — so the
-              // account's own creation date stands in.
+              // Preserve the account's plan history when a legacy row has no date.
               createdAt: event.createdAt ?? owner.createdAt ?? now,
               updatedAt: now,
             },

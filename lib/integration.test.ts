@@ -3,21 +3,26 @@ import assert from 'node:assert/strict'
 import { ObjectId, type Db } from 'mongodb'
 
 import { accountFor } from './accounts.ts'
+import { exportAccountData } from './account-export.ts'
 import { ApiError } from './errors.ts'
 import { getInsights } from './insights.ts'
+import { createHabit, deleteHabit, listHabits, setHabitCheckIn, updateHabit } from './habits.ts'
 import { ensureIndexes, getDb } from './mongodb.ts'
 import { accountKey, ipKey } from './rate-limit-policy.ts'
 import { profileFor, saveProfile } from './profile.ts'
 import { recordFailure } from './rate-limit.ts'
-import type { DayName, EventInput } from './models.ts'
+import type { EventInput } from './models.ts'
+import { draftStarterPlan } from './onboarding.ts'
 import { addDays } from './schedule-time.ts'
 import {
   MAX_EVENTS,
   MAX_EXCEPTIONS,
-  computeStreak,
   createEvent,
   deleteEvent,
   getDayView,
+  getWeekView,
+  importBlocks,
+  listEvents,
   setCompletion,
   updateEvent,
 } from './schedule-service.ts'
@@ -80,6 +85,18 @@ describe('database-backed behaviour', { skip: skip && 'SKIP_INTEGRATION=1 is set
 
   const failsWith = (status: number) => (error: unknown) =>
     error instanceof ApiError && error.status === status
+
+  describe('new-user starter schedule', () => {
+    it('writes blocks that appear in the weekly schedule view', async () => {
+      const starter = draftStarterPlan({ wake: '06:30', sleep: '22:30' })
+
+      const result = await importBlocks(owner, starter)
+      const week = await getWeekView(owner, MONDAY)
+
+      assert.equal(result.created, starter.length)
+      assert.equal(week.days[0].blocks.length, starter.length)
+    })
+  })
 
   describe('accountFor', () => {
     it('accepts a session whose token version still matches', async () => {
@@ -199,6 +216,108 @@ describe('database-backed behaviour', { skip: skip && 'SKIP_INTEGRATION=1 is set
       assert.equal(done.size, 2)
       assert.equal(done.get(second._id), true)
       assert.equal(done.get(first._id), false)
+    })
+  })
+
+  describe('habit goals', () => {
+    it('tracks a weekly target separately from a skipped day and supports pausing', async () => {
+      const habit = await createHabit(owner, {
+        title: 'Walk',
+        category: 'body',
+        targetPerWeek: 3,
+      })
+
+      await setHabitCheckIn(owner, { date: MONDAY, habitId: habit._id, status: 'done' })
+      await setHabitCheckIn(owner, { date: NEXT_MONDAY, habitId: habit._id, status: 'skipped' })
+
+      const week = await listHabits(owner, NEXT_MONDAY)
+      assert.equal(week.habits[0].doneThisWeek, 0)
+      assert.equal(week.habits[0].todayStatus, 'skipped')
+
+      await updateHabit(owner, habit._id, { paused: true })
+      await assert.rejects(
+        () => setHabitCheckIn(owner, { date: NEXT_MONDAY, habitId: habit._id, status: 'done' }),
+        failsWith(409)
+      )
+    })
+
+    it('clears a check-in when changed back and deletes a habit with its history', async () => {
+      const habit = await createHabit(owner, {
+        title: 'Read',
+        category: 'study',
+        targetPerWeek: 2,
+      })
+      await setHabitCheckIn(owner, { date: MONDAY, habitId: habit._id, status: 'done' })
+      await setHabitCheckIn(owner, { date: MONDAY, habitId: habit._id, status: 'clear' })
+
+      assert.equal(await db.collection('habit_checkins').countDocuments({ ownerId: owner }), 0)
+      await setHabitCheckIn(owner, { date: MONDAY, habitId: habit._id, status: 'done' })
+      await deleteHabit(owner, habit._id)
+
+      assert.equal(await db.collection('habits').countDocuments({ ownerId: owner }), 0)
+      assert.equal(await db.collection('habit_checkins').countDocuments({ ownerId: owner }), 0)
+    })
+  })
+
+  describe('account data export', () => {
+    it('exports only the signed-in account data and never its credential hash', async () => {
+      const otherOwner = new ObjectId().toString()
+      await db.collection('users').insertOne({
+        _id: new ObjectId(owner),
+        username: 'roadmap-user',
+        pinHash: 'private-pin-hash',
+      })
+      const ownEvent = await createEvent(owner, weekly({ title: 'My block' }))
+      await db.collection('events').updateOne(
+        { _id: new ObjectId(ownEvent._id) },
+        { $set: { essential: true, exceptions: [{ date: MONDAY, essential: true }] } }
+      )
+      const otherEvent = await createEvent(otherOwner, weekly({ title: 'Not my block' }))
+      await setCompletion(owner, { date: MONDAY, eventId: ownEvent._id, done: true })
+      await setCompletion(otherOwner, { date: MONDAY, eventId: otherEvent._id, done: true })
+      const ownHabit = await createHabit(owner, {
+        title: 'Walk',
+        category: 'body',
+        targetPerWeek: 3,
+      })
+      await createHabit(otherOwner, {
+        title: 'Not my habit',
+        category: 'body',
+        targetPerWeek: 2,
+      })
+      await setHabitCheckIn(owner, { date: MONDAY, habitId: ownHabit._id, status: 'done' })
+      await db.collection('progress').insertOne({ userId: owner, theme: 'dark' })
+      await db.collection('progress').insertOne({ userId: otherOwner, theme: 'light' })
+      await db.collection('profiles').insertOne({
+        userId: owner,
+        name: 'Roadmap user',
+        essentials: ['sleep'],
+      })
+      await db.collection('profiles').insertOne({ userId: otherOwner, name: 'Other user' })
+
+      const data = await exportAccountData(owner)
+      const listed = await listEvents(owner)
+      const serialized = JSON.stringify(data)
+
+      assert.equal(data.account.username, 'roadmap-user')
+      assert.equal(data.scheduleBlocks.length, 1)
+      assert.equal(data.scheduleBlocks[0].id, ownEvent._id)
+      assert.equal(serialized.includes('"essential"'), false)
+      assert.equal(serialized.includes('"essentials"'), false)
+      assert.equal(JSON.stringify(listed[0]).includes('"essential"'), false)
+      assert.deepEqual(listed[0].exceptions, [{ date: MONDAY }])
+      assert.equal(data.completions.length, 1)
+      assert.equal(data.habits.length, 1)
+      assert.equal(data.habitCheckIns.length, 1)
+      assert.equal(data.progress?.['theme'], 'dark')
+      assert.equal(data.profile?.['name'], 'Roadmap user')
+      assert.equal(serialized.includes('private-pin-hash'), false)
+      assert.equal(serialized.includes('"pinHash"'), false)
+      assert.equal(serialized.includes('Not my block'), false)
+      assert.equal(serialized.includes('Not my habit'), false)
+      assert.equal(serialized.includes('Other user'), false)
+      assert.equal(serialized.includes('ownerId'), false)
+      assert.equal(serialized.includes('"_id"'), false)
     })
   })
 
@@ -389,88 +508,6 @@ describe('database-backed behaviour', { skip: skip && 'SKIP_INTEGRATION=1 is set
     })
   })
 
-  describe('the streak', () => {
-    // 2026-10-19 is a Monday; 21 is the Wednesday of that first week.
-    const TODAY = '2026-10-21'
-    const FIRST_WEEK = ['2026-10-19', '2026-10-20', '2026-10-21']
-    const WEEK_BEFORE = ['2026-10-12', '2026-10-13', '2026-10-14']
-
-    /** An essential event on the given weekdays. `null` means "no first day". */
-    async function essential(
-      days: DayName[] = ['Mon', 'Tue', 'Wed'],
-      startDate: string | null = MONDAY
-    ) {
-      return createEvent(owner, {
-        title: 'Study',
-        category: 'study',
-        kind: 'flexible',
-        start: '09:00',
-        end: '10:00',
-        repeat: { type: 'weekly', days },
-        essential: true,
-        ...(startDate ? { startDate } : {}),
-      })
-    }
-
-    const tick = (date: string, eventId: string) =>
-      setCompletion(owner, { date, eventId, done: true })
-
-    const streakNow = () => computeStreak(owner, 'UTC', TODAY)
-
-    it('is zero for an account that has made no plan', async () => {
-      assert.equal(await streakNow(), 0)
-    })
-
-    it('counts a run of complete essential days', async () => {
-      const event = await essential()
-      for (const date of FIRST_WEEK) await tick(date, event._id)
-
-      assert.equal(await streakNow(), 3)
-    })
-
-    it('stops at the first essential day left unfinished', async () => {
-      const event = await essential()
-      // Tuesday is missed, so only Wednesday counts.
-      await tick('2026-10-19', event._id)
-      await tick('2026-10-21', event._id)
-
-      assert.equal(await streakNow(), 1)
-    })
-
-    it('steps over a day with no essential block', async () => {
-      const event = await essential(['Mon', 'Wed'])
-      await tick('2026-10-19', event._id)
-      await tick('2026-10-21', event._id)
-
-      assert.equal(await streakNow(), 2)
-    })
-
-    it('skips an unfinished today without breaking the days behind it', async () => {
-      const event = await essential()
-      // Monday and Tuesday are done; today (Wednesday) is still in progress.
-      await tick('2026-10-19', event._id)
-      await tick('2026-10-20', event._id)
-
-      assert.equal(await streakNow(), 2)
-    })
-
-    it('never counts back before the account created its first event', async () => {
-      // A weekly event with no start date applies to every matching weekday,
-      // including before it existed, so only the floor keeps the walk honest.
-      const event = await essential(['Mon', 'Tue', 'Wed'], null)
-      await db
-        .collection('events')
-        .updateOne(
-          { _id: new ObjectId(event._id), ownerId: owner },
-          { $set: { createdAt: new Date('2026-10-19T00:00:00Z') } }
-        )
-
-      for (const date of [...WEEK_BEFORE, ...FIRST_WEEK]) await tick(date, event._id)
-
-      assert.equal(await streakNow(), 3)
-    })
-  })
-
   describe('a series write that fails half way changes nothing', () => {
     /**
      * A unique index on `(ownerId, title)` gives the tests a constraint to
@@ -576,7 +613,6 @@ describe('database-backed behaviour', { skip: skip && 'SKIP_INTEGRATION=1 is set
           start: '09:00',
           end: '10:00',
           repeat: { type: 'weekly', days: ['Mon'] },
-          essential: false,
           exceptions: [],
           source: 'user',
           createdAt: new Date(),
@@ -595,17 +631,27 @@ describe('database-backed behaviour', { skip: skip && 'SKIP_INTEGRATION=1 is set
       const saved = await saveProfile(owner, {
         wake: '05:00',
         sleep: '21:30',
-        persona: 'worker',
+        persona: 'employed',
         goals: ['Exercise'],
       })
 
       assert.equal(saved.wake, '05:00')
       assert.equal(saved.sleep, '21:30')
-      assert.equal(saved.persona, 'worker')
+      assert.equal(saved.persona, 'employed')
       assert.deepEqual(saved.goals, ['Exercise'])
       // Fields the patch did not carry still arrive, from the insert defaults.
       assert.equal(saved.clock, '24')
       assert.equal(saved.onboarded, true)
+    })
+
+    it('maps saved personas from older versions into the current choices', async () => {
+      await db.collection('profiles').insertOne({
+        userId: owner,
+        onboarded: true,
+        persona: 'freelancer',
+      })
+
+      assert.equal((await profileFor(owner)).persona, 'employed')
     })
 
     it('updates the existing document rather than writing a second one', async () => {

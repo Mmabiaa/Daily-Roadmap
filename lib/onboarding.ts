@@ -1,14 +1,14 @@
 /**
  * Onboarding and timetable import — the pure half.
  *
- * Two jobs, both testable without a database: turning a wake/sleep pair and a
- * set of must-dos into a starter plan, and turning a pasted timetable into
+ * Two jobs, both testable without a database: turning a wake/sleep pair into a
+ * starter plan, and turning a pasted timetable into
  * class events. Both are deliberately forgiving — the plan is a draft the
  * person edits, and the parser skips anything it cannot read rather than
  * refusing the whole paste.
  */
 
-import type { CategoryName, DayName, MustDo } from './models.ts'
+import type { CategoryName, DayName } from './models.ts'
 import { DAY_NAMES } from './models.ts'
 import { timeOf } from './schedule-time.ts'
 
@@ -20,7 +20,6 @@ export type DraftBlock = {
   start: string
   end: string
   repeat: { type: 'weekly'; days: DayName[] }
-  essential: boolean
 }
 
 /** One class read out of a pasted timetable. */
@@ -31,7 +30,7 @@ export type TimetableClass = {
   end: string
 }
 
-/** A block in the draft, before the must-do rule is applied. */
+/** One time slot in the starter plan. */
 type Step = {
   /** Minutes after the wake time (negative counts back from sleep). */
   from: 'wake' | 'sleep' | 'clock'
@@ -39,8 +38,6 @@ type Step = {
   minutes: number
   title: string
   category: CategoryName
-  /** The must-do this block satisfies, if any. */
-  must?: MustDo
 }
 
 /**
@@ -49,15 +46,15 @@ type Step = {
  * to still be edited in a minute.
  */
 const STEPS: Step[] = [
-  { from: 'wake', offset: 0, minutes: 30, title: 'Wake · water · make bed', category: 'body', must: 'wake' },
+  { from: 'wake', offset: 0, minutes: 30, title: 'Wake · water · make bed', category: 'body' },
   { from: 'wake', offset: 30, minutes: 30, title: 'Breakfast', category: 'eat' },
-  { from: 'wake', offset: 120, minutes: 50, title: 'Deep study: hardest course first', category: 'study', must: 'study' },
+  { from: 'wake', offset: 120, minutes: 50, title: 'Study: hardest course first', category: 'study' },
   { from: 'wake', offset: 210, minutes: 15, title: 'Break · walk · water', category: 'rest' },
-  { from: 'clock', offset: 17 * 60, minutes: 45, title: 'Move your body', category: 'body', must: 'move' },
+  { from: 'clock', offset: 17 * 60, minutes: 45, title: 'Move your body', category: 'body' },
   { from: 'clock', offset: 19 * 60, minutes: 45, title: 'Dinner', category: 'eat' },
-  { from: 'clock', offset: 20 * 60, minutes: 45, title: 'Side project: one small step', category: 'project', must: 'project' },
-  { from: 'sleep', offset: -60, minutes: 60, title: 'Wind down: phone parked · read · journal', category: 'rest', must: 'winddown' },
-  { from: 'sleep', offset: 0, minutes: 0, title: 'Lights out', category: 'sleep', must: 'sleep' },
+  { from: 'clock', offset: 20 * 60, minutes: 45, title: 'Side project: one small step', category: 'project' },
+  { from: 'sleep', offset: -60, minutes: 60, title: 'Wind down: phone parked · read · journal', category: 'rest' },
+  { from: 'sleep', offset: 0, minutes: 0, title: 'Lights out', category: 'sleep' },
 ]
 
 /** A time string back to minutes after midnight. */
@@ -70,19 +67,14 @@ const minutesOfTime = (time: string): number => {
  * The account's first week, drafted from its wake and sleep times.
  *
  * Every block repeats on all seven days, so one event covers the week rather
- * than seven — the timeline then shows the same shape each day, which is what
- * a person is being shown when they "look at the week". Blocks whose must-do
- * was not picked are still created; they simply are not essential, so they fall
- * away when the Minimum day is switched on.
+ * than seven — the timeline then shows the same shape each day.
  */
 export function draftStarterPlan(input: {
   wake: string
   sleep: string
-  essentials: readonly MustDo[]
 }): DraftBlock[] {
   const wake = minutesOfTime(input.wake)
   const sleep = minutesOfTime(input.sleep)
-  const chosen = new Set<MustDo>(input.essentials)
 
   // The night's length, over midnight. A sleep time at or before the wake time
   // means the night starts today and ends tomorrow.
@@ -102,7 +94,6 @@ export function draftStarterPlan(input: {
       start: timeOf(start),
       end: timeOf(minutes > 0 ? start + minutes : start + night),
       repeat: { type: 'weekly' as const, days: [...DAY_NAMES] },
-      essential: step.must ? chosen.has(step.must) : false,
     }
   })
 }
@@ -193,7 +184,7 @@ export function parseTimetable(text: string): TimetableClass[] {
   return [...merged.values()]
 }
 
-/** The class events a timetable becomes: fixed, weekly, and never essential. */
+/** The class events a timetable becomes: fixed and weekly. */
 export function timetableBlocks(classes: TimetableClass[]): DraftBlock[] {
   return classes.map((entry) => ({
     title: entry.title,
@@ -202,6 +193,5 @@ export function timetableBlocks(classes: TimetableClass[]): DraftBlock[] {
     start: entry.start,
     end: entry.end,
     repeat: { type: 'weekly' as const, days: entry.days },
-    essential: false,
   }))
 }

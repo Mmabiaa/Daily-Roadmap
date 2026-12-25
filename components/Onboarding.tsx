@@ -3,14 +3,8 @@
 import { useRef, useState } from 'react'
 import Image from 'next/image'
 import { ArrowLeft, ArrowRight, Check, Paperclip, Sparkles } from 'lucide-react'
-import type { MustDo, Persona } from '@/lib/models'
-import {
-    GOAL_PRESETS,
-    MUST_DO_MAX,
-    MUST_DO_MIN,
-    MUST_DO_OPTIONS,
-    PERSONA_OPTIONS,
-} from '@/lib/preferences'
+import type { Persona } from '@/lib/models'
+import { GOAL_PRESETS, PERSONA_OPTIONS } from '@/lib/preferences'
 import { haptic } from '@/lib/utils'
 
 type Initial = {
@@ -28,17 +22,17 @@ type Upload = { name: string; mimeType: string; data: string }
  *
  * The classes step only makes sense for a student, so it is dropped for
  * everyone else. The wake-and-sleep frame and the kind-of-day choice share the
- * first step, and "Goals" and "Minimum day" share one too: a Minimum day is
- * just the goals you refuse to drop on a hard day.
+ * first step. Goals stay together in one simple selection.
  */
 function stepsFor(persona: Persona): string[] {
     return persona === 'student'
-        ? ['Your day', 'Your classes', 'Goals & Minimum', 'Your week']
-        : ['Your day', 'Goals & Minimum', 'Your week']
+        ? ['Your day', 'Timetable', 'Your goals', 'Review your setup']
+        : ['Your day', 'Your goals', 'Review your setup']
 }
 
 /**
- * The one-minute setup: four small steps that end with a drafted week.
+ * The one-minute setup: four small steps that end with a review of the choices
+ * used to draft the first week.
  *
  * The answers — and the class timetable, for a student — go up in a single
  * `POST /api/onboarding`, which writes the profile and drafts the first week
@@ -53,7 +47,6 @@ export function Onboarding({ initial }: { initial: Initial }) {
     const [goals, setGoals] = useState<string[]>(initial.goals)
     const [table, setTable] = useState('')
     const [upload, setUpload] = useState<Upload | null>(null)
-    const [essentials, setEssentials] = useState<MustDo[]>([])
     const [error, setError] = useState('')
     const [busy, setBusy] = useState(false)
     const fileRef = useRef<HTMLInputElement>(null)
@@ -63,23 +56,10 @@ export function Onboarding({ initial }: { initial: Initial }) {
     const at = Math.min(step, steps.length - 1)
 
     const sameTimes = wake === sleep
-    const picks = essentials.length
-    const stepReady =
-        steps[at] === 'Your day' ? !sameTimes
-            : steps[at] === 'Goals & Minimum' ? picks >= MUST_DO_MIN && picks <= MUST_DO_MAX
-                : true
+    const stepReady = steps[at] !== 'Your day' || !sameTimes
 
     const toggleGoal = (goal: string) =>
         setGoals((list) => (list.includes(goal) ? list.filter((g) => g !== goal) : [...list, goal]))
-
-    const toggleEssentials = (id: MustDo) =>
-        setEssentials((list) =>
-            list.includes(id)
-                ? list.filter((x) => x !== id)
-                : list.length < MUST_DO_MAX
-                    ? [...list, id]
-                    : list
-        )
 
     /** Read a picked file into base64 so it can be analysed on the server. */
     const pickFile = (file: File | undefined) => {
@@ -126,7 +106,6 @@ export function Onboarding({ initial }: { initial: Initial }) {
                     sleep,
                     persona,
                     goals,
-                    essentials,
                     ...(table.trim() ? { text: table } : {}),
                     ...(upload ? { file: upload } : {}),
                 }),
@@ -177,10 +156,7 @@ export function Onboarding({ initial }: { initial: Initial }) {
                 <div className="onboard-body">
                     {steps[at] === 'Your day' && (
                         <div className="onboard-step">
-                            <p className="onboard-lead">
-                                Your wake and sleep times are the frame the rest of the day is
-                                built around.
-                            </p>
+                            <p className="onboard-lead">Set your usual wake and sleep times.</p>
                             <div className="time-row">
                                 <label className="ob-field">
                                     <span>I wake up at</span>
@@ -205,11 +181,8 @@ export function Onboarding({ initial }: { initial: Initial }) {
                                 </p>
                             )}
 
-                            <p className="onboard-lead ob-lead-spaced">
-                                And what kind of day is it? This only shapes the plan we draft —
-                                you can change it any time.
-                            </p>
-                            <div className="choice-list" role="radiogroup" aria-label="What kind of day">
+                            <p className="onboard-lead ob-lead-spaced">Which best describes you?</p>
+                            <div className="choice-list" role="radiogroup" aria-label="Your situation">
                                 {PERSONA_OPTIONS.map((option) => (
                                     <button
                                         key={option.id}
@@ -224,7 +197,6 @@ export function Onboarding({ initial }: { initial: Initial }) {
                                     >
                                         <span className="choice-text">
                                             <strong>{option.label}</strong>
-                                            <span>{option.blurb}</span>
                                         </span>
                                         {persona === option.id && <Check aria-hidden="true" />}
                                     </button>
@@ -233,14 +205,11 @@ export function Onboarding({ initial }: { initial: Initial }) {
                         </div>
                     )}
 
-                    {steps[at] === 'Your classes' && (
+                    {steps[at] === 'Timetable' && (
                         <div className="onboard-step">
-                            <p className="onboard-lead">
-                                Add your timetable and we&apos;ll build your week around it — or
-                                skip and add it later from Settings.
-                            </p>
+                            <p className="onboard-lead">Add a timetable, or continue without one.</p>
                             <label className="ob-field">
-                                <span>Paste your timetable</span>
+                                <span>Paste timetable</span>
                                 <textarea
                                     value={table}
                                     onChange={(e) => setTable(e.target.value)}
@@ -262,78 +231,49 @@ export function Onboarding({ initial }: { initial: Initial }) {
                                 onClick={() => fileRef.current?.click()}
                             >
                                 <Paperclip aria-hidden="true" />
-                                {upload ? upload.name : 'Or upload a photo or PDF — we read it for you'}
+                                {upload ? upload.name : 'Upload timetable photo or PDF — we’ll read it'}
                             </button>
-                            <p className="ob-hint">
-                                Days and a time range on each line is all we need. Nothing to
-                                add? Leave it blank and tap Continue.
-                            </p>
                         </div>
                     )}
 
-                    {steps[at] === 'Goals & Minimum' && (
+                    {steps[at] === 'Your goals' && (
                         <div className="onboard-step">
-                            <p className="onboard-lead">
-                                What do you want more of? Pick any.
-                            </p>
-                            <div className="chip-row" role="group" aria-label="Your goals">
+                            <div className="goal-grid" role="group" aria-label="Your goals">
                                 {GOAL_PRESETS.map((goal) => (
                                     <button
                                         key={goal}
                                         type="button"
                                         aria-pressed={goals.includes(goal)}
-                                        className={`chip ${goals.includes(goal) ? 'selected' : ''}`}
+                                        className={`goal-card ${goals.includes(goal) ? 'selected' : ''}`}
                                         onClick={() => {
                                             haptic(4)
                                             toggleGoal(goal)
                                         }}
                                     >
                                         {goal}
+                                        {goals.includes(goal) && <Check aria-hidden="true" />}
                                     </button>
                                 ))}
                             </div>
-
-                            <p className="onboard-lead ob-lead-spaced">
-                                On a hard day these are the only things that count — your Minimum
-                                day. Pick {MUST_DO_MIN} to {MUST_DO_MAX}.
-                            </p>
-                            <div className="choice-list">
-                                {MUST_DO_OPTIONS.map((option) => (
-                                    <button
-                                        key={option.id}
-                                        type="button"
-                                        aria-pressed={essentials.includes(option.id)}
-                                        className={`choice compact ${essentials.includes(option.id) ? 'selected' : ''}`}
-                                        onClick={() => {
-                                            haptic(4)
-                                            toggleEssentials(option.id)
-                                        }}
-                                    >
-                                        <span className="choice-text">
-                                            <strong>{option.label}</strong>
-                                            <span>{option.hint}</span>
-                                        </span>
-                                        {essentials.includes(option.id) && <Check aria-hidden="true" />}
-                                    </button>
-                                ))}
-                            </div>
-                            <p className="ob-hint">{picks} of {MUST_DO_MAX} picked</p>
                         </div>
                     )}
 
-                    {steps[at] === 'Your week' && (
+                    {steps[at] === 'Review your setup' && (
                         <div className="onboard-step">
                             <div className="onboard-done">
                                 <Sparkles aria-hidden="true" />
-                                <p>Your week is ready — and everything in it can be changed.</p>
+                                <p>
+                                    We&apos;ll draft your week from these details when you start.
+                                    You can edit every block later.
+                                </p>
                             </div>
                             <dl className="summary-list">
                                 <div>
-                                    <dt>Awake</dt>
+                                    <dt>Wake / sleep</dt>
                                     <dd>{wake} – {sleep}</dd>
                                 </div>
                                 <div>
-                                    <dt>Kind of day</dt>
+                                    <dt>Situation</dt>
                                     <dd>{PERSONA_OPTIONS.find((p) => p.id === persona)?.label}</dd>
                                 </div>
                                 {persona === 'student' && (
@@ -347,14 +287,6 @@ export function Onboarding({ initial }: { initial: Initial }) {
                                 <div>
                                     <dt>Goals</dt>
                                     <dd>{goals.length ? goals.join(', ') : 'None picked'}</dd>
-                                </div>
-                                <div>
-                                    <dt>Minimum day</dt>
-                                    <dd>
-                                        {essentials
-                                            .map((id) => MUST_DO_OPTIONS.find((o) => o.id === id)?.label)
-                                            .join(' · ')}
-                                    </dd>
                                 </div>
                             </dl>
                         </div>

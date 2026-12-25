@@ -25,7 +25,6 @@ import {
   DAY_NAMES,
   type CategoryName,
   type DayName,
-  type MustDo,
   type Persona,
 } from './models.ts'
 import type { DraftBlock, TimetableClass } from './onboarding.ts'
@@ -170,7 +169,6 @@ export async function readTimetable(file: TimetableFileInput): Promise<Timetable
 export type WeekDraftInput = {
   persona: Persona
   goals: string[]
-  essentials: readonly MustDo[]
   wake: string
   sleep: string
   /** The student's class timetable — the fixed frame the week is built around. */
@@ -180,22 +178,9 @@ export type WeekDraftInput = {
 /** The most blocks a drafted week may carry, so a runaway reply is capped. */
 const MAX_DRAFT_BLOCKS = 40
 
-/** The must-dos in words, so the prompt does not depend on the model knowing the ids. */
-const MUST_DO_HINTS: Record<MustDo, string> = {
-  wake: 'wake on time',
-  study: 'one focused study block',
-  move: 'move your body',
-  project: 'one small step on a project',
-  winddown: 'wind down before bed',
-  sleep: 'lights out on time',
-}
-
 /** The prompt for one drafted week. Kept strict so the reply parses without a retry. */
 function draftPrompt(input: WeekDraftInput): string {
   const goals = input.goals.length ? input.goals.join(', ') : 'none stated'
-  const essentials = input.essentials.length
-    ? input.essentials.map((id) => MUST_DO_HINTS[id]).join(', ')
-    : 'none'
 
   const classes = input.classes.length
     ? input.classes
@@ -206,17 +191,16 @@ function draftPrompt(input: WeekDraftInput): string {
   return `You are a study and life coach drafting ONE repeatable week for a person.
 
 What they told you:
-- Kind of day: ${input.persona}
+- Situation: ${input.persona}
 - Wakes at ${input.wake}, sleeps at ${input.sleep}
 - Goals: ${goals}
-- Blocks that must be essential: ${essentials}
 
 Their fixed class timetable (the frame you build around — these classes are already
 on the calendar, so NEVER output them):
 ${classes}
 
 Return ONLY a JSON object, no prose and no code fences, in exactly this shape:
-{"blocks":[{"title":"Deep study: hardest course","category":"study","days":["Mon","Tue"],"start":"09:00","end":"10:00","essential":true}]}
+{"blocks":[{"title":"Study: hardest course","category":"study","days":["Mon","Tue"],"start":"09:00","end":"10:00"}]}
 
 Rules:
 - "category" is one of: study, project, body, eat, people, rest, chores, sleep. Never "class".
@@ -225,7 +209,6 @@ Rules:
 - Build the routine AROUND the classes: a study block after a class, meals at sensible
   times, exercise and a project block where there is room, and a wind-down before sleep.
   Never overlap a routine block with a fixed class.
-- "essential": true only for the blocks that satisfy the must-dos above, and keep essentials few.
 - 8 to 20 blocks in total, each repeated on the days it belongs to.
 - If you cannot build a week, return {"blocks":[]}.`
 }
@@ -271,7 +254,6 @@ export function blocksFromJson(raw: string): DraftBlock[] {
       start,
       end,
       repeat: { type: 'weekly', days: [...days] },
-      essential: item.essential === true,
     })
   }
   return out

@@ -47,7 +47,6 @@ function shareBlockOf(raw: Record<string, unknown>): BulkBlock[] {
       start: event.start,
       end: event.end,
       repeat: { type: 'weekly', days: event.repeat.days },
-      essential: false,
     },
   ]
 }

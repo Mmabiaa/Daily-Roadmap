@@ -39,7 +39,17 @@ export type TestDb = {
 }
 
 /** Collections `reset` clears between tests. */
-const COLLECTIONS = ['users', 'events', 'completions', 'progress', 'rate_limits', 'pin_resets']
+const COLLECTIONS = [
+  'users',
+  'events',
+  'completions',
+  'progress',
+  'profiles',
+  'habits',
+  'habit_checkins',
+  'rate_limits',
+  'pin_resets',
+]
 
 /**
  * Starts a one-member replica set on a random port and points the app's own

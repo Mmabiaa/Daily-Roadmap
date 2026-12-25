@@ -47,7 +47,14 @@ export const POST = route(
       const timetable = await readClasses(body)
       const routine = await draftRoutine(body, timetable)
 
-      created += (await importBlocks(user.id, routine)).created
+      let routineResult = await importBlocks(user.id, routine)
+      if (routineResult.created === 0) {
+        routineResult = await importBlocks(user.id, draftStarterPlan(body))
+      }
+      if (routineResult.created === 0) {
+        throw new Error('The starter plan did not contain any valid schedule blocks')
+      }
+      created += routineResult.created
       if (timetable.length > 0) {
         classes = (
           await importBlocks(user.id, timetableBlocks(timetable), { replaceCategory: 'class' })
@@ -84,7 +91,6 @@ async function draftRoutine(
       const drafted = await draftWeek({
         persona: body.persona,
         goals: body.goals,
-        essentials: body.essentials,
         wake: body.wake,
         sleep: body.sleep,
         classes,

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { EventInputSchema, EventUpdateSchema } from './models.ts'
+import { EventInputSchema, EventUpdateSchema, OnboardingSchema } from './models.ts'
 
 /** A valid weekly event, so each test only states what it changes. */
 function input(over: Record<string, unknown> = {}) {
@@ -78,4 +78,19 @@ test('the edit schema carries the same rules as create', () => {
   )
   assert.equal(result.success, true)
   assert.equal('exceptions' in (result as { data: object }).data, false)
+})
+
+test('onboarding accepts the simple profile and goals without retired essentials', () => {
+  const input = {
+    wake: '06:30',
+    sleep: '22:30',
+    persona: 'student',
+    goals: [],
+    essentials: ['wake', 'study', 'move'],
+  }
+
+  const result = OnboardingSchema.safeParse(input)
+
+  assert.equal(result.success, true)
+  if (result.success) assert.equal('essentials' in result.data, false)
 })

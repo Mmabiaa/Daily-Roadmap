@@ -26,7 +26,6 @@ export type DayBlock = {
   /** `HH:MM` on the user's clock, after any per-date override. */
   start: string
   end: string
-  essential: boolean
   note?: string
   source: Source
 }
@@ -45,9 +44,6 @@ export type DayView = {
   today: string
   date: string
   blocks: BlockView[]
-  streak: number
-  /** How many times the account returned after a missed essential day. */
-  comebacks: number
 }
 
 export type WeekView = {
@@ -55,8 +51,6 @@ export type WeekView = {
   today: string
   weekStart: string
   days: { date: string; blocks: BlockView[] }[]
-  streak: number
-  comebacks: number
 }
 
 /** A stored event as it comes back from the driver, before normalisation. */
@@ -82,7 +76,6 @@ export function normalizeLegacyEvent(doc: RawEvent, end?: string | null): EventD
     return {
       ...(doc as EventDoc),
       ownerId: String(doc.ownerId ?? doc.userId ?? ''),
-      essential: Boolean(doc.essential),
       exceptions: Array.isArray(doc.exceptions) ? doc.exceptions : [],
       source: (doc.source as Source) ?? 'user',
     }
@@ -99,7 +92,6 @@ export function normalizeLegacyEvent(doc: RawEvent, end?: string | null): EventD
     start,
     end: end ?? legacyEnd(start),
     repeat: { type: 'weekly', days: [String(doc.day) as DayName] },
-    essential: Boolean(doc.essential),
     exceptions: [],
     source: 'user',
     ...(doc.note ? { note: String(doc.note) } : {}),
@@ -175,7 +167,6 @@ export function resolveDay(events: EventDoc[], date: string): DayBlock[] {
         kind: event.kind,
         start: exception?.start ?? event.start,
         end: exception?.end ?? event.end,
-        essential: exception?.essential ?? event.essential,
         ...(note ? { note } : {}),
         source: event.source,
       },
@@ -313,71 +304,4 @@ function minutesUntilEnd(block: DayBlock, now: number): number {
   const end = start + durationMinutes(block.start, block.end)
   const reference = now >= start && now < end ? now : now + 1440
   return end - reference
-}
-
-/** How many of the day's essential blocks are ticked. */
-export function essentialProgress(
-  blocks: DayBlock[],
-  doneEventIds: Iterable<string>
-): { essential: number; done: number } {
-  const done = new Set(doneEventIds)
-  let essential = 0
-  let completed = 0
-
-  for (const block of blocks) {
-    if (!block.essential) continue
-    essential += 1
-    if (done.has(block.eventId)) completed += 1
-  }
-
-  return { essential, done: completed }
-}
-
-/** One day's essential tally, as the streak walks back through them. */
-export type StreakDay = { date: string; essential: number; done: number }
-
-/**
- * Counts consecutive days ending at the most recent entry.
- *
- * `days` must be newest-first. A day with no essential block is *neutral* — it
- * neither adds to the streak nor breaks it, so a rest day does not punish you.
- * The first day with an essential block left unfinished stops the count; before
- * that, one that is fully ticked adds one. `floorDate` (the account's first
- * event) stops the walk, so a streak is never counted before the plan existed.
- */
-export function streakFrom(days: StreakDay[], floorDate?: string): number {
-  let streak = 0
-
-  for (const day of days) {
-    if (floorDate && day.date < floorDate) break
-    if (day.essential === 0) continue
-    if (day.done >= day.essential) streak += 1
-    else break
-  }
-
-  return streak
-}
-
-/**
- * How many times the account came back after slipping.
- *
- * Simpler than the streak, and deliberately so: it counts each complete
- * essential day that follows an unfinished one, which is the return itself.
- * Days with nothing essential are ignored, and the first counting day can never
- * be a comeback — so a new account starts at 0, and this is the number that
- * matters most rather than the run that survives.
- */
-export function comebacksFrom(days: StreakDay[], floorDate?: string): number {
-  const counting = days
-    .filter((day) => day.essential > 0 && (!floorDate || day.date >= floorDate))
-    .sort((a, b) => a.date.localeCompare(b.date))
-
-  let comebacks = 0
-  for (let i = 1; i < counting.length; i += 1) {
-    const missed = counting[i - 1].done < counting[i - 1].essential
-    const finished = counting[i].done >= counting[i].essential
-    if (missed && finished) comebacks += 1
-  }
-
-  return comebacks
 }

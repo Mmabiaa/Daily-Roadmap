@@ -15,7 +15,6 @@ export const EventSchema = z.object({
   title: z.string().min(1),
   category: z.enum(['class', 'study', 'project', 'body', 'eat', 'people', 'rest', 'chores', 'sleep']),
   note: z.string().optional(),
-  essential: z.boolean().optional(),
 })
 
 export type Event = z.infer<typeof EventSchema>
@@ -75,7 +74,6 @@ export const ExceptionSchema = z.object({
   end: TimeString.optional(),
   title: z.string().min(1).optional(),
   note: z.string().optional(),
-  essential: z.boolean().optional(),
 })
 export type EventException = z.infer<typeof ExceptionSchema>
 
@@ -96,7 +94,6 @@ export const EventDocSchema = z.object({
   repeat: RepeatSchema,
   startDate: DateString.optional(),
   endDate: DateString.optional(),
-  essential: z.boolean(),
   exceptions: z.array(ExceptionSchema),
   source: SourceSchema,
   note: z.string().optional(),
@@ -121,7 +118,6 @@ const EventFields = z.object({
   startDate: DateString.optional(),
   endDate: DateString.optional(),
   note: z.string().max(500).optional(),
-  essential: z.boolean().optional(),
 })
 
 /**
@@ -196,6 +192,43 @@ export const CompletionToggleSchema = z.object({
   done: z.boolean(),
 })
 export type CompletionToggle = z.infer<typeof CompletionToggleSchema>
+
+/** A recurring goal without a fixed time slot. */
+export const HabitDocSchema = z.object({
+  _id: z.string().optional(),
+  ownerId: z.string(),
+  title: z.string().trim().min(1).max(120),
+  category: CategoryNameSchema,
+  targetPerWeek: z.number().int().min(1).max(7),
+  paused: z.boolean(),
+  createdAt: z.date().optional(),
+  updatedAt: z.date().optional(),
+})
+export type HabitDoc = z.infer<typeof HabitDocSchema>
+
+export const HabitInputSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  category: CategoryNameSchema,
+  targetPerWeek: z.number().int().min(1).max(7),
+})
+export type HabitInput = z.infer<typeof HabitInputSchema>
+
+export const HabitUpdateSchema = z
+  .object({
+    title: z.string().trim().min(1).max(120).optional(),
+    category: CategoryNameSchema.optional(),
+    targetPerWeek: z.number().int().min(1).max(7).optional(),
+    paused: z.boolean().optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, 'Nothing to update')
+export type HabitUpdate = z.infer<typeof HabitUpdateSchema>
+
+export const HabitCheckInSchema = z.object({
+  date: DateString,
+  habitId: z.string().min(1),
+  status: z.enum(['done', 'skipped', 'clear']),
+})
+export type HabitCheckIn = z.infer<typeof HabitCheckInSchema>
 
 /** Accounts are identified by a unique username and (once set) a unique email. */
 export const UserSchema = z.object({
@@ -274,7 +307,7 @@ export type Energy = z.infer<typeof EnergySchema>
 // the account stays only what sign-in needs.
 
 /** What kind of day the account is built around. */
-export const PERSONAS = ['student', 'worker', 'freelancer', 'shift'] as const
+export const PERSONAS = ['employed', 'student', 'unemployed'] as const
 export const PersonaSchema = z.enum(PERSONAS)
 export type Persona = z.infer<typeof PersonaSchema>
 
@@ -358,15 +391,6 @@ export const AccountUpdateSchema = z
 export type AccountUpdate = z.infer<typeof AccountUpdateSchema>
 
 /**
- * The must-dos offered at the end of onboarding. Whichever three to five are
- * picked become the account's Minimum day, so the keys map to the blocks a
- * drafted plan marks essential.
- */
-export const MUST_DOS = ['wake', 'study', 'move', 'project', 'winddown', 'sleep'] as const
-export const MustDoSchema = z.enum(MUST_DOS)
-export type MustDo = z.infer<typeof MustDoSchema>
-
-/**
  * An uploaded timetable: a photo, screenshot or PDF, held as base64 so it can
  * ride along in the JSON body. `data` is the raw bytes with the browser's
  * `data:` prefix already stripped.
@@ -379,8 +403,7 @@ export const TimetableFileSchema = z.object({
 export type TimetableFile = z.infer<typeof TimetableFileSchema>
 
 /**
- * The last step of onboarding: the answers, plus the must-dos. The server turns
- * these into the account's first week and marks it onboarded.
+ * The profile answers used to draft the account's first week and finish onboarding.
  *
  * A student may hand over their class timetable here — pasted text or a
  * photo/PDF — so the first week can be drafted *around* the classes they
@@ -391,7 +414,6 @@ export const OnboardingSchema = z.object({
   sleep: TimeString,
   persona: PersonaSchema,
   goals: z.array(z.string().trim().min(1).max(60)).max(8),
-  essentials: z.array(MustDoSchema).min(3).max(5),
   text: z.string().trim().min(1).max(20000).optional(),
   file: TimetableFileSchema.optional(),
 })

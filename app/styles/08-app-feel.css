@@ -152,30 +152,6 @@
     background: var(--rest);
 }
 
-/* Streak banner */
-.streak-banner {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    margin: 10px 0 0;
-    padding: 10px 12px;
-    border: 1px dashed var(--line-strong);
-    border-radius: 12px;
-    background: var(--surface);
-    color: var(--muted);
-    font-size: 12px;
-    animation: page-fade .3s ease;
-}
-
-.streak-banner svg {
-    width: 15px;
-    color: var(--eat);
-}
-
-.streak-banner strong {
-    color: var(--foreground);
-}
-
 /* Focus ring behind timer */
 .focus-page {
     overflow: hidden;
@@ -247,8 +223,7 @@
     .check-button.checked,
     .toast,
     .confetti span,
-    .nav-pip,
-    .streak-banner {
+    .nav-pip {
         animation: none !important;
         transition: none !important;
     }

@@ -6,23 +6,19 @@ import { BlockRow } from './BlockRow'
 
 type Props = {
     blocks: BlockView[]
-    shown: BlockView[]
     selectedDay: Day
     setSelectedDay: (d: Day) => void
     headline: string
     classHours: number
     studyHours: number
-    essentialDone: boolean
-    minimum: boolean
-    setMinimum: (v: boolean) => void
     onToggle: (i: number) => void
     onEdit: (block: BlockView) => void
 }
 
 export function WeekView({
-    blocks, shown,
-    selectedDay, setSelectedDay, headline, classHours, studyHours, essentialDone,
-    minimum, setMinimum, onToggle, onEdit,
+    blocks,
+    selectedDay, setSelectedDay, headline, classHours, studyHours,
+    onToggle, onEdit,
 }: Props) {
     return (
         <main className="content">
@@ -50,12 +46,6 @@ export function WeekView({
                     <span>Study hours</span>
                     <strong>{studyHours}h</strong>
                 </div>
-                <div>
-                    <span>Minimum day</span>
-                    <strong className={essentialDone ? 'is-done' : ''}>
-                        {essentialDone ? 'Done' : 'Open'}
-                    </strong>
-                </div>
             </div>
 
             <section className="week-heading">
@@ -63,18 +53,9 @@ export function WeekView({
                     <p className="section-kicker">{selectedDay}</p>
                     <h2 key={selectedDay} className="title-anim">{headline}</h2>
                 </div>
-                <button
-                    className={`switch ${minimum ? 'on' : ''}`}
-                    role="switch"
-                    aria-checked={minimum}
-                    aria-label="Show minimum day"
-                    onClick={() => setMinimum(!minimum)}
-                >
-                    <span />
-                </button>
             </section>
 
-            {shown.length === 0 ? (
+            {blocks.length === 0 ? (
                 <div className="empty-state">
                     <p>No blocks to show.</p>
                     <p className="empty-hint">
@@ -83,7 +64,7 @@ export function WeekView({
                 </div>
             ) : (
                 <div className="timeline" key={selectedDay}>
-                    {shown.map((block) => {
+                    {blocks.map((block) => {
                         const i = blocks.indexOf(block)
                         return (
                             <BlockRow

@@ -1,8 +1,9 @@
 # Daily Roadmap
 
-A focused daily-schedule web app for students: a single place to plan the day,
-tick off blocks as you complete them, and review the week. It is a mobile-first
-PWA backed by MongoDB, with a simple username + PIN sign-in.
+A focused daily-schedule web app for people who are employed, studying, or
+unemployed: a single place to plan the day, tick off blocks as you complete
+them, and review the week. It is a mobile-first PWA backed by MongoDB, with a
+simple username + PIN sign-in.
 
 Anyone can create an account in a minute and keep their own plan: every event
 and every tick is private to the account that created it.
@@ -12,9 +13,12 @@ and every tick is private to the account that created it.
 
 - **Today** — the block happening now plus the next two, a live progress ring, and a
   done / to-go tally for the day.
+- **Habits** — flexible weekly goals with done, skipped, and paused states. Check
+  them in on Today; an in-app prompt stays visible while one is unchecked.
 - **Week** — a seven-day overview with per-day completion.
-- **Review** — completion rate, streak, the days you usually show up, what you keep
-  and what slips, then three weekly reflection prompts.
+- **Review** — completion rate, the days you usually show up, what you keep
+  and what slips, plus a separate weekly habit-goal summary.
+- **Data export** — download a private JSON copy of your account data from Settings.
 - **Timetable import** — paste your timetable, or upload a photo or PDF of it and let
   the AI read the classes out for you (students only).
 - **Focus mode** — a distraction-free timer for a single block.
@@ -32,8 +36,8 @@ and every tick is private to the account that created it.
   Choosing a new PIN signs every other device out.
 - **Sign out** — from the top bar.
 
-Everything you tick off (task completion, reviews, energy, theme) is stored in
-MongoDB per user, and events never cross between accounts.
+Everything you track (schedule completion, habit check-ins, energy and settings)
+is stored in MongoDB per user, and records never cross between accounts.
 
 ## Tech stack
 
@@ -183,8 +187,14 @@ Source of truth: [`lib/openapi.ts`](./lib/openapi.ts).
 | PATCH  | `/api/events/{id}`      | Update one of the user's own events        |
 | DELETE | `/api/events/{id}`      | Delete, skip or truncate one of the user's events |
 | PATCH  | `/api/completions`      | Tick or untick a block on a date           |
+| GET    | `/api/habits`           | List habits and weekly progress             |
+| POST   | `/api/habits`           | Create a flexible weekly habit              |
+| PATCH  | `/api/habits/{id}`      | Update, pause, or resume a habit            |
+| DELETE | `/api/habits/{id}`      | Delete a habit and its check-in history     |
+| PATCH  | `/api/habit-checkins`   | Mark a habit done, skipped, or clear it     |
 | GET    | `/api/progress`         | Get the user's saved progress              |
 | PATCH  | `/api/progress`         | Merge progress updates                     |
+| GET    | `/api/account/export`   | Download the signed-in user's JSON export  |
 | GET    | `/api/seed`             | Seed the database (requires `x-seed-key`)  |
 | POST   | `/api/seed`             | Seed the database (requires `x-seed-key`)  |
 | GET    | `/api/openapi`          | This OpenAPI specification                 |
@@ -195,14 +205,17 @@ to a protected `/api/*` route get a JSON `401`, never an HTML redirect.
 
 ## Data model
 
-| Collection   | Contents                                                                      |
-| ------------ | ----------------------------------------------------------------------------- |
-| `users`      | Accounts: `username`, `email`, bcrypt `pinHash`, `timezone`, `createdAt`.     |
-| `events`     | Schedule blocks owned by a user: `ownerId`, `title`, `category`, `kind`, `start`, `end`, `repeat`, `startDate`, `endDate`, `essential`, `exceptions`, `source`, `note`. A legacy row (pre-1A) still carries `userId`, `day` and `time` until the migration runs. |
-| `completions`| One ticked block: `ownerId`, `date` (in the owner's zone), `eventId`, `doneAt`. Unique on `(ownerId, date, eventId)`. |
-| `progress`   | Per-user `checks`, `reviews`, `energy` and `theme`.                           |
-| `pin_resets` | Pending PIN reset codes: `userId`, bcrypt `codeHash`, `expiresAt`, `attempts`. |
-| `rate_limits` | Sign-in throttle buckets, one per account and per hashed IP: `failures`, `windowStartedAt`, `lockedUntil`, `expiresAt`. |
+| Collection       | Contents                                                                      |
+| ---------------- | ----------------------------------------------------------------------------- |
+| `users`          | Accounts: `username`, `email`, bcrypt `pinHash`, `timezone`, `createdAt`.     |
+| `profiles`       | Per-account preferences, onboarding state and guardrails.                    |
+| `events`         | Schedule blocks owned by a user: `ownerId`, `title`, `category`, `kind`, `start`, `end`, `repeat`, `startDate`, `endDate`, `exceptions`, `source`, `note`. A legacy row (pre-1A) still carries `userId`, `day` and `time` until the migration runs. |
+| `completions`    | One ticked block: `ownerId`, `date` (in the owner's zone), `eventId`, `doneAt`. Unique on `(ownerId, date, eventId)`. |
+| `habits`         | Flexible weekly goals: `ownerId`, `title`, `category`, `targetPerWeek`, and pause state. |
+| `habit_checkins` | One done or skipped state per habit/date, owned by the account.               |
+| `progress`       | Per-user `checks`, `reviews`, `energy` and `theme`.                            |
+| `pin_resets`     | Pending PIN reset codes: `userId`, bcrypt `codeHash`, `expiresAt`, `attempts`. |
+| `rate_limits`    | Sign-in throttle buckets, one per account and per hashed IP: `failures`, `windowStartedAt`, `lockedUntil`, `expiresAt`. |
 
 Indexes are created automatically on first use (`ensureIndexes` in
 [`lib/mongodb.ts`](./lib/mongodb.ts)). The unique indexes on `users.username`
@@ -226,12 +239,8 @@ ticked twice, and the TTL indexes on `pin_resets.expiresAt` and
 - **Per-date changes** — `exceptions` are written by the server, never sent by
   the client: a `scope: 'this'` edit or a one-day skip adds one. An event may
   carry at most **500** of them, past which the edit is refused with a `400`.
-- **Streak** — the number of days in a row whose *essential* blocks are all
-  done, counted back from the most recent day. A day with nothing essential is
-  stepped over rather than counted or broken. **An unfinished today neither
-  counts nor breaks the run**: a day in progress is not held against you, and
-  the days behind it still count. The walk never reaches back before the
-  account's first event.
+- **Progress** — completion rates include blocks only after their scheduled end
+  time. Future and in-progress blocks are not counted as incomplete.
 
 **Known limitation.** The event cap and the overlap check are *read-then-write*:
 the handler counts, or scans for a clash, and then writes. Two requests from the

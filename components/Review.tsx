@@ -1,6 +1,6 @@
 'use client'
 
-import { CalendarDays, ThumbsUp, TriangleAlert } from 'lucide-react'
+import { CalendarDays, Target, ThumbsUp, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { categoryMeta, type Category, type Day } from '@/lib/schedule'
@@ -27,14 +27,22 @@ type Insights = {
     timezone: string
     today: string
     windowDays: number
-    streak: number
-    comebacks: number
     /** The window's overall tally — every block occurrence, and the ticks on it. */
     totals: { scheduled: number; done: number; rate: number }
     weekdays: WeekdayStat[]
     strengths: Insight[]
     slips: Insight[]
     tracked: number
+}
+
+type HabitProgress = {
+    id: string
+    title: string
+    category: Category
+    targetPerWeek: number
+    paused: boolean
+    doneThisWeek: number
+    todayStatus: 'done' | 'skipped' | null
 }
 
 /** A weekday needs this many occurrences before it is worth calling a habit. */
@@ -57,6 +65,9 @@ export function Review() {
     // What the account's own history says. Loaded once, and only read — every
     // figure below is counted from the ticks the person made themselves.
     const [insights, setInsights] = useState<Insights | null>(null)
+    const [habits, setHabits] = useState<HabitProgress[] | null>(null)
+    const [habitWeekStart, setHabitWeekStart] = useState('')
+    const [habitError, setHabitError] = useState(false)
 
     useEffect(() => {
         let cancelled = false
@@ -68,6 +79,26 @@ export function Review() {
                 if (!cancelled) setInsights(data)
             } catch {
                 /* offline — the page simply has nothing to show yet */
+            }
+        })()
+        return () => {
+            cancelled = true
+        }
+    }, [])
+
+    useEffect(() => {
+        let cancelled = false
+        ;(async () => {
+            try {
+                const res = await fetch('/api/habits', { cache: 'no-store' })
+                if (!res.ok) throw new Error('Could not fetch habits')
+                const data: { habits: HabitProgress[]; weekStart: string } = await res.json()
+                if (!cancelled) {
+                    setHabits(data.habits)
+                    setHabitWeekStart(data.weekStart)
+                }
+            } catch {
+                if (!cancelled) setHabitError(true)
             }
         })()
         return () => {
@@ -107,6 +138,7 @@ export function Review() {
 
     // Nothing has come round yet — a fresh plan has no history to show.
     const early = insights && insights.totals.scheduled === 0
+    const activeHabits = habits?.filter((habit) => !habit.paused) ?? []
 
     return (
         <main className="content review-page">
@@ -119,22 +151,19 @@ export function Review() {
                     }).format(new Date())}
                 </p>
                 <h2>Your progress, counted.</h2>
-                <p>
-                    Every figure comes from the ticks you made over the last{' '}
-                    {insights?.windowDays ?? 42} days — nothing estimated.
-                </p>
             </section>
 
             {!insights && <p className="review-hint">Gathering your numbers…</p>}
 
             {insights && early && (
                 <p className="review-hint">
-                    Tick a few blocks for a week and this page fills with your numbers.
+                    Schedule stats appear after blocks have come around. Habit goals are reviewed separately.
                 </p>
             )}
 
             {insights && !early && (
                 <>
+                    <h3 className="review-section-title">Schedule block progress</h3>
                     <section className="review-stats" aria-label="Completion statistics">
                         <div className="review-stat-wide">
                             <span>Completion rate</span>
@@ -142,14 +171,6 @@ export function Review() {
                             <small>
                                 {insights.totals.done} of {insights.totals.scheduled} blocks kept
                             </small>
-                        </div>
-                        <div>
-                            <span>Streak</span>
-                            <strong>{insights.streak}</strong>
-                        </div>
-                        <div>
-                            <span>Comebacks</span>
-                            <strong>{insights.comebacks}</strong>
                         </div>
                         {best && (
                             <div>
@@ -208,6 +229,49 @@ export function Review() {
                         </section>
                     )}
                 </>
+            )}
+
+            {habits !== null && (
+                <section className="review-card" aria-label="Weekly habit progress">
+                    <h3>
+                        <Target /> Habit goals this week
+                    </h3>
+                    {activeHabits.length > 0 ? (
+                        <div className="insight-list">
+                            {activeHabits.map((habit) => {
+                                const rate = Math.min(habit.doneThisWeek / habit.targetPerWeek, 1)
+                                return (
+                                    <div className="insight-row" key={habit.id}>
+                                        <div className="insight-head">
+                                            <span className="insight-title">{habit.title}</span>
+                                            <span className="insight-count">
+                                                {habit.doneThisWeek}/{habit.targetPerWeek}
+                                            </span>
+                                        </div>
+                                        <div
+                                            className="insight-bar"
+                                            style={
+                                                { '--bar': `var(${categoryMeta[habit.category].color})` } as React.CSSProperties
+                                            }
+                                        >
+                                            <span style={{ width: `${pct(rate)}%` }} />
+                                        </div>
+                                    </div>
+                                )
+                            })}
+                        </div>
+                    ) : (
+                        <p className="review-hint">No active habit goals to review this week.</p>
+                    )}
+                    <p className="review-foot">
+                        Week of {habitWeekStart} · weekly targets are separate from schedule statistics
+                    </p>
+                </section>
+            )}
+            {habitError && (
+                <p className="review-hint" role="status">
+                    Habit progress could not load.
+                </p>
             )}
         </main>
     )

@@ -21,31 +21,9 @@ const categories = [
 
 const kinds = ['fixed', 'flexible']
 
-const personas = ['student', 'worker', 'freelancer', 'shift']
+const personas = ['employed', 'student', 'unemployed']
 
 const clocks = ['12', '24']
-
-const mustDos = ['wake', 'study', 'move', 'project', 'winddown', 'sleep']
-
-/**
- * The one place the streak rule is written down, used by both the day and the
- * week view so the two cannot describe it differently.
- */
-const STREAK_DESCRIPTION =
-  'Consecutive days whose essential blocks are all done, counted back from the most recent day. ' +
-  'A day with nothing essential is stepped over rather than counted or broken. An unfinished ' +
-  '*today* neither counts nor breaks the run, so a day in progress is not held against you; the ' +
-  'run behind it still counts. The walk never reaches back before the account’s first event.'
-
-/**
- * The comeback counter, written down once so the day and the week view can
- * never describe it differently from the streak.
- */
-const COMEBACKS_DESCRIPTION =
-  'How many times the account returned to its essentials after an unfinished one: each completed ' +
-  'essential day that follows an unfinished essential day counts once. Days with nothing ' +
-  'essential are ignored, so a rest day does not inflate the count, and the first counting day ' +
-  'is never a comeback.'
 
 const errorResponse = {
   description: 'Error',
@@ -135,6 +113,7 @@ export const openApiDocument = {
     { name: 'Events', description: 'The signed-in user’s own schedule blocks' },
     { name: 'Progress', description: 'Per-user completion, reviews, energy and theme' },
     { name: 'Profile', description: 'The account’s own settings and guardrails' },
+    { name: 'Habits', description: 'Flexible weekly goals and their check-ins' },
     { name: 'Insights', description: 'What the account keeps and what slips, read from its own history' },
     { name: 'Onboarding', description: 'Finishing the one-minute setup' },
     { name: 'Timetable', description: 'Importing a class timetable, and sharing it by code' },
@@ -268,8 +247,7 @@ export const openApiDocument = {
           'Only events owned by the session user are ever returned. With no query the raw event ' +
           'list is returned. With `?date=YYYY-MM-DD` the resolved day is returned, with each block ' +
           'carrying its event id and its ticked state; with `?week=YYYY-MM-DD` the seven days from ' +
-          'that date’s Monday are returned. Both resolved views also carry the account’s `streak` ' +
-          'and `comebacks` counters. Dates are read in the account’s own timezone.',
+          'that date’s Monday are returned. Dates are read in the account’s own timezone.',
         parameters: [
           {
             name: 'date',
@@ -529,14 +507,146 @@ export const openApiDocument = {
         },
       },
     },
+    '/api/account/export': {
+      get: {
+        tags: ['Profile'],
+        summary: 'Download the signed-in account’s data',
+        description:
+          'Downloads the account’s profile, schedule blocks, completions, progress, habits and ' +
+          'habit check-ins as JSON. The export is scoped to the signed-in account and excludes ' +
+          'credentials and internal ownership fields. The response is marked private and no-store.',
+        responses: {
+          200: {
+            description: 'A JSON export of the account’s data',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/AccountExport' } } },
+          },
+          401: unauthorizedResponse,
+          404: errorResponse,
+          500: errorResponse,
+        },
+      },
+    },
+    '/api/habits': {
+      get: {
+        tags: ['Habits'],
+        summary: 'List the account’s flexible habits',
+        description:
+          'Returns each habit’s done count toward its weekly target and its check-in state for ' +
+          'the requested date. The date defaults to today in the account’s timezone.',
+        parameters: [
+          {
+            name: 'date',
+            in: 'query',
+            required: false,
+            description: 'A real YYYY-MM-DD date; defaults to today in the account’s timezone.',
+            schema: { type: 'string', example: '2026-10-19' },
+          },
+        ],
+        responses: {
+          200: {
+            description: 'Habits and their weekly progress',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/HabitList' } } },
+          },
+          400: errorResponse,
+          401: unauthorizedResponse,
+          500: errorResponse,
+        },
+      },
+      post: {
+        tags: ['Habits'],
+        summary: 'Create a flexible weekly habit',
+        description: 'Creates a weekly goal separate from timed schedule blocks. An account may keep at most 50 habits.',
+        requestBody: jsonBody({ $ref: '#/components/schemas/HabitInput' }),
+        responses: {
+          201: {
+            description: 'Created habit',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Habit' } } },
+          },
+          400: errorResponse,
+          401: unauthorizedResponse,
+          500: errorResponse,
+        },
+      },
+    },
+    '/api/habits/{id}': {
+      parameters: [
+        {
+          name: 'id',
+          in: 'path',
+          required: true,
+          description: 'Habit id (MongoDB ObjectId)',
+          schema: { type: 'string' },
+        },
+      ],
+      patch: {
+        tags: ['Habits'],
+        summary: 'Update or pause a habit',
+        description: 'Only the signed-in account’s own habit can be updated.',
+        requestBody: jsonBody({ $ref: '#/components/schemas/HabitUpdate' }),
+        responses: {
+          200: {
+            description: 'Updated habit',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/Habit' } } },
+          },
+          400: errorResponse,
+          401: unauthorizedResponse,
+          404: errorResponse,
+          500: errorResponse,
+        },
+      },
+      delete: {
+        tags: ['Habits'],
+        summary: 'Delete a habit and its check-in history',
+        description: 'Deletes only the signed-in account’s habit and its associated check-ins.',
+        responses: {
+          200: {
+            description: 'Habit and history deleted',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: { deleted: { type: 'boolean', enum: [true] } },
+                  required: ['deleted'],
+                },
+              },
+            },
+          },
+          401: unauthorizedResponse,
+          404: errorResponse,
+          500: errorResponse,
+        },
+      },
+    },
+    '/api/habit-checkins': {
+      patch: {
+        tags: ['Habits'],
+        summary: 'Mark a habit done, skipped, or clear its check-in',
+        description:
+          'Stores one check-in per habit and date. A paused habit cannot be checked in, and future ' +
+          'dates are rejected. `clear` removes the check-in instead of recording a completion.',
+        requestBody: jsonBody({ $ref: '#/components/schemas/HabitCheckIn' }),
+        responses: {
+          200: {
+            description: 'The resulting check-in state',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/HabitCheckInResult' } } },
+          },
+          400: errorResponse,
+          401: unauthorizedResponse,
+          404: errorResponse,
+          409: errorResponse,
+          500: errorResponse,
+        },
+      },
+    },
     '/api/insights': {
       get: {
         tags: ['Insights'],
         summary: 'What the account keeps and what slips',
         description:
           'Reads the account’s own history: each event’s resolved occurrences on days that are ' +
-          'already over (up to 42 days, never before the plan’s first day), against the ticks ' +
-          'made on those days. Today is excluded because it is still open. An event has to have ' +
+          'already over, plus today’s blocks whose scheduled end time has passed (up to 42 days, ' +
+          'never before the plan’s first day), against the ticks made on those days. Future and ' +
+          'in-progress blocks are excluded. An event has to have ' +
           'come round at least twice before it is judged. "Strengths" are blocks ticked on at ' +
           'least 70% of their days, "slips" those ticked on at most 34%; both are capped at ' +
           'four. No AI is involved — every number comes from stored rows.',
@@ -559,8 +669,8 @@ export const openApiDocument = {
           'onboarded. A pasted or uploaded class timetable is read first, so the week is drafted ' +
           'around the classes the person actually has; with `GEMINI_API_KEY` set the draft is made ' +
           'by the AI (`lib/ai.ts`), and without it — or when the model cannot be reached — the ' +
-          'fixed starter plan stands in. Either way the classes are still imported, and the three ' +
-          'to five must-dos picked become the essential blocks a Minimum day keeps. The week is ' +
+          'fixed starter plan stands in. Either way the classes are still imported. A timetable is ' +
+          'optional, and the week is ' +
           'drafted only when the account has no events of its own, so running the flow again ' +
           'cannot pile a second plan on top of the first.',
         requestBody: jsonBody({ $ref: '#/components/schemas/OnboardingInput' }),
@@ -854,7 +964,6 @@ export const openApiDocument = {
           end: { type: 'string', example: '10:45' },
           title: { type: 'string' },
           note: { type: 'string' },
-          essential: { type: 'boolean' },
         },
         required: ['date'],
       },
@@ -874,7 +983,6 @@ export const openApiDocument = {
           startDate: { type: 'string', example: '2026-10-19', description: 'First day the event applies. Optional for weekly events; refused on a `once` event.' },
           endDate: { type: 'string', example: '2026-12-20', description: 'Last day the event applies. Optional, and never before `startDate`; refused on a `once` event.' },
           note: { type: 'string' },
-          essential: { type: 'boolean' },
         },
         required: ['title', 'category', 'kind', 'start', 'end', 'repeat'],
       },
@@ -922,12 +1030,11 @@ export const openApiDocument = {
           kind: { type: 'string', enum: kinds },
           start: { type: 'string', example: '09:00' },
           end: { type: 'string', example: '10:00' },
-          essential: { type: 'boolean' },
           note: { type: 'string' },
           source: { type: 'string', enum: ['user', 'seed', 'migration'] },
           done: { type: 'boolean' },
         },
-        required: ['eventId', 'title', 'category', 'kind', 'start', 'end', 'essential', 'source', 'done'],
+        required: ['eventId', 'title', 'category', 'kind', 'start', 'end', 'source', 'done'],
       },
       DayView: {
         type: 'object',
@@ -936,10 +1043,8 @@ export const openApiDocument = {
           today: { type: 'string', example: '2026-10-20', description: 'Today in the account’s zone.' },
           date: { type: 'string', example: '2026-10-19' },
           blocks: { type: 'array', items: { $ref: '#/components/schemas/BlockView' } },
-          streak: { type: 'integer', description: STREAK_DESCRIPTION },
-          comebacks: { type: 'integer', description: COMEBACKS_DESCRIPTION },
         },
-        required: ['timezone', 'today', 'date', 'blocks', 'streak', 'comebacks'],
+        required: ['timezone', 'today', 'date', 'blocks'],
       },
       WeekView: {
         type: 'object',
@@ -958,10 +1063,8 @@ export const openApiDocument = {
               required: ['date', 'blocks'],
             },
           },
-          streak: { type: 'integer', description: STREAK_DESCRIPTION },
-          comebacks: { type: 'integer', description: COMEBACKS_DESCRIPTION },
         },
-        required: ['timezone', 'today', 'weekStart', 'days', 'streak', 'comebacks'],
+        required: ['timezone', 'today', 'weekStart', 'days'],
       },
       CompletionToggle: {
         type: 'object',
@@ -1096,6 +1199,118 @@ export const openApiDocument = {
           timezone: { type: 'string', example: 'Europe/London', description: 'A real IANA zone. A raw UTC offset is refused.' },
         },
       },
+      AccountExport: {
+        type: 'object',
+        description: 'The account’s own data; credentials and internal ownership fields are omitted.',
+        properties: {
+          format: { type: 'string', example: 'daily-roadmap-export' },
+          version: { type: 'integer', enum: [1] },
+          exportedAt: { type: 'string', format: 'date-time' },
+          account: {
+            type: 'object',
+            properties: {
+              username: { type: 'string' },
+              email: { type: 'string', nullable: true },
+              timezone: { type: 'string' },
+              createdAt: { type: 'string', format: 'date-time', nullable: true },
+            },
+            required: ['username', 'email', 'timezone', 'createdAt'],
+          },
+          profile: { type: 'object', nullable: true, additionalProperties: true },
+          scheduleBlocks: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          completions: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          progress: { type: 'object', nullable: true, additionalProperties: true },
+          habits: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          habitCheckIns: { type: 'array', items: { type: 'object', additionalProperties: true } },
+        },
+        required: [
+          'format',
+          'version',
+          'exportedAt',
+          'account',
+          'profile',
+          'scheduleBlocks',
+          'completions',
+          'progress',
+          'habits',
+          'habitCheckIns',
+        ],
+      },
+      HabitInput: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', minLength: 1, maxLength: 120 },
+          category: { type: 'string', enum: categories },
+          targetPerWeek: { type: 'integer', minimum: 1, maximum: 7 },
+        },
+        required: ['title', 'category', 'targetPerWeek'],
+      },
+      HabitUpdate: {
+        type: 'object',
+        description: 'One or more editable habit fields; at least one field is required.',
+        properties: {
+          title: { type: 'string', minLength: 1, maxLength: 120 },
+          category: { type: 'string', enum: categories },
+          targetPerWeek: { type: 'integer', minimum: 1, maximum: 7 },
+          paused: { type: 'boolean' },
+        },
+      },
+      Habit: {
+        allOf: [
+          { $ref: '#/components/schemas/HabitInput' },
+          {
+            type: 'object',
+            properties: {
+              _id: { type: 'string', description: 'Habit id.' },
+              ownerId: { type: 'string', description: 'Owner of the habit, set by the server.' },
+              paused: { type: 'boolean' },
+              createdAt: { type: 'string', format: 'date-time' },
+              updatedAt: { type: 'string', format: 'date-time' },
+            },
+            required: ['_id', 'ownerId', 'paused', 'createdAt', 'updatedAt'],
+          },
+        ],
+      },
+      HabitSummary: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          title: { type: 'string' },
+          category: { type: 'string', enum: categories },
+          targetPerWeek: { type: 'integer', minimum: 1, maximum: 7 },
+          paused: { type: 'boolean' },
+          doneThisWeek: { type: 'integer', minimum: 0 },
+          todayStatus: { type: 'string', enum: ['done', 'skipped'], nullable: true },
+        },
+        required: ['id', 'title', 'category', 'targetPerWeek', 'paused', 'doneThisWeek', 'todayStatus'],
+      },
+      HabitList: {
+        type: 'object',
+        properties: {
+          date: { type: 'string', example: '2026-10-19' },
+          weekStart: { type: 'string', example: '2026-10-19', description: 'Monday of the week containing date.' },
+          habits: { type: 'array', items: { $ref: '#/components/schemas/HabitSummary' } },
+        },
+        required: ['date', 'weekStart', 'habits'],
+      },
+      HabitCheckIn: {
+        type: 'object',
+        properties: {
+          date: { type: 'string', example: '2026-10-19' },
+          habitId: { type: 'string' },
+          status: { type: 'string', enum: ['done', 'skipped', 'clear'] },
+        },
+        required: ['date', 'habitId', 'status'],
+      },
+      HabitCheckInResult: {
+        type: 'object',
+        properties: {
+          habitId: { type: 'string' },
+          date: { type: 'string', example: '2026-10-19' },
+          status: { type: 'string', enum: ['done', 'skipped'], nullable: true },
+        },
+        required: ['habitId', 'date', 'status'],
+      },
       InsightItem: {
         type: 'object',
         description: 'One block’s record across the review window.',
@@ -1115,8 +1330,6 @@ export const openApiDocument = {
           timezone: { type: 'string', example: 'Europe/London' },
           today: { type: 'string', example: '2026-10-20' },
           windowDays: { type: 'integer', description: 'How many days the analysis covers, before the plan’s own floor.' },
-          streak: { type: 'integer', description: STREAK_DESCRIPTION },
-          comebacks: { type: 'integer', description: COMEBACKS_DESCRIPTION },
           totals: {
             type: 'object',
             description: 'The window’s overall tally — every block occurrence, and the ticks on them.',
@@ -1136,7 +1349,7 @@ export const openApiDocument = {
           slips: { type: 'array', items: { $ref: '#/components/schemas/InsightItem' }, description: 'Blocks ticked least — what slips.' },
           tracked: { type: 'integer', description: 'How many blocks carried enough history to be judged.' },
         },
-        required: ['timezone', 'today', 'windowDays', 'streak', 'comebacks', 'totals', 'weekdays', 'strengths', 'slips', 'tracked'],
+        required: ['timezone', 'today', 'windowDays', 'totals', 'weekdays', 'strengths', 'slips', 'tracked'],
       },
       WeekdayStat: {
         type: 'object',
@@ -1156,13 +1369,6 @@ export const openApiDocument = {
           sleep: { type: 'string', example: '22:30' },
           persona: { type: 'string', enum: personas },
           goals: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 60 } },
-          essentials: {
-            type: 'array',
-            minItems: 3,
-            maxItems: 5,
-            items: { type: 'string', enum: mustDos },
-            description: 'The must-dos that become the account’s Minimum day.',
-          },
           text: {
             type: 'string',
             maxLength: 20000,
@@ -1181,7 +1387,7 @@ export const openApiDocument = {
             required: ['name', 'mimeType', 'data'],
           },
         },
-        required: ['wake', 'sleep', 'persona', 'goals', 'essentials'],
+        required: ['wake', 'sleep', 'persona', 'goals'],
       },
       OnboardingResult: {
         allOf: [

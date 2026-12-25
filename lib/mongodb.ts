@@ -86,6 +86,10 @@ export function ensureIndexes(): Promise<void> {
         db
           .collection('completions')
           .createIndex({ ownerId: 1, date: 1, eventId: 1 }, { unique: true }),
+        db.collection('habits').createIndex({ ownerId: 1, createdAt: 1 }),
+        db
+          .collection('habit_checkins')
+          .createIndex({ ownerId: 1, date: 1, habitId: 1 }, { unique: true }),
         db.collection('progress').createIndex({ userId: 1 }, { unique: true }),
         // One profile per account; the upsert in `saveProfile` relies on it.
         db.collection('profiles').createIndex({ userId: 1 }, { unique: true }),

@@ -7,41 +7,27 @@
  * browser bundle.
  */
 
-import type { CategoryName, Clock, MustDo, Persona } from './models.ts'
+import type { CategoryName, Clock, Persona } from './models.ts'
 import type { BlockView } from './resolver.ts'
 import { addDays, durationMinutes, minutesOf } from './schedule-time.ts'
 
 /** What kind of day the account is built around, and the one line that explains it. */
-export const PERSONA_OPTIONS: { id: Persona; label: string; blurb: string }[] = [
-  { id: 'student', label: 'Student', blurb: 'Classes and study, around your timetable.' },
-  { id: 'worker', label: '9-to-5 worker', blurb: 'Fixed office hours, evenings free.' },
-  { id: 'freelancer', label: 'Freelancer', blurb: 'Hours you set, projects you choose.' },
-  { id: 'shift', label: 'Shift worker', blurb: 'Shifts that move from week to week.' },
+export const PERSONA_OPTIONS: { id: Persona; label: string }[] = [
+  { id: 'employed', label: 'Employed' },
+  { id: 'student', label: 'Student' },
+  { id: 'unemployed', label: 'Unemployed' },
 ]
 
 /** The goals offered at the start. Any of them can be swapped in Settings. */
 export const GOAL_PRESETS = [
-  'Exercise',
-  'Deep study',
+  'Wake on time',
   'Sleep well',
+  'Move your body',
+  'Study',
   'Side project',
   'Eat well',
   'See people',
 ]
-
-/** The must-dos, and what each one means on a Minimum day. */
-export const MUST_DO_OPTIONS: { id: MustDo; label: string; hint: string }[] = [
-  { id: 'wake', label: 'Wake on time', hint: 'Up at your usual time' },
-  { id: 'study', label: 'One study block', hint: 'One focused stretch' },
-  { id: 'move', label: 'Move your body', hint: 'A walk counts' },
-  { id: 'project', label: 'One step on your project', hint: 'One small commit' },
-  { id: 'winddown', label: 'Wind down', hint: 'Phone parked before bed' },
-  { id: 'sleep', label: 'Lights out on time', hint: 'The night the day needs' },
-]
-
-/** How many must-dos a Minimum day takes. */
-export const MUST_DO_MIN = 3
-export const MUST_DO_MAX = 5
 
 /** `HH:MM` read on the account's own clock (12- or 24-hour). */
 export function formatClock(time: string, clock: Clock): string {
@@ -74,8 +60,10 @@ export function lowEnergyRun(
 
 /** The channel each preset goal points at, so a day's line can name the block. */
 const GOAL_CATEGORY: Record<string, CategoryName> = {
-  Exercise: 'body',
-  'Deep study': 'study',
+  'Wake on time': 'body',
+  'Sleep well': 'sleep',
+  'Move your body': 'body',
+  Study: 'study',
   'Side project': 'project',
   'Eat well': 'eat',
   'See people': 'people',
@@ -93,7 +81,7 @@ function largestGap(classes: BlockView[]): { from: string; to: string; minutes: 
   return best
 }
 
-/** The first block a preset goal points at, preferring an essential one. */
+/** The first block in a category that matches one of the person's goals. */
 function goalBlock(
   blocks: BlockView[],
   goals: string[]
@@ -101,9 +89,7 @@ function goalBlock(
   for (const goal of goals) {
     const category = GOAL_CATEGORY[goal]
     if (!category) continue
-    const block =
-      blocks.find((b) => b.category === category && b.essential) ??
-      blocks.find((b) => b.category === category)
+    const block = blocks.find((b) => b.category === category)
     if (block) return { goal, block }
   }
   return null

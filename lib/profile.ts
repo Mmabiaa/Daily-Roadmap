@@ -9,12 +9,19 @@
 
 import { getDb, ensureIndexes } from './mongodb.ts'
 import { phoneRules, studyRules } from './schedule.ts'
-import type { Profile, ProfileUpdate, Rules } from './models.ts'
+import type { Persona, Profile, ProfileUpdate, Rules } from './models.ts'
 
 const PROFILES = 'profiles'
 
 /** The guardrails a new account starts with: the ones the app has always shown. */
 const DEFAULT_RULES: Rules = { phone: [...phoneRules], study: [...studyRules] }
+
+/** Map personas saved by older versions into the current three choices. */
+function currentPersona(value: unknown): Persona {
+  if (value === 'employed' || value === 'student' || value === 'unemployed') return value
+  if (value === 'worker' || value === 'freelancer' || value === 'shift') return 'employed'
+  return 'student'
+}
 
 /** What a profile says before the account has changed anything. */
 export const DEFAULT_PROFILE: Omit<Profile, 'userId'> = {
@@ -49,7 +56,7 @@ export async function profileFor(userId: string): Promise<Profile> {
     name: typeof doc.name === 'string' ? doc.name : '',
     wake: typeof doc.wake === 'string' ? doc.wake : DEFAULT_PROFILE.wake,
     sleep: typeof doc.sleep === 'string' ? doc.sleep : DEFAULT_PROFILE.sleep,
-    persona: doc.persona ?? DEFAULT_PROFILE.persona,
+    persona: currentPersona(doc.persona),
     goals: Array.isArray(doc.goals) ? doc.goals : [],
     clock: doc.clock === '12' ? '12' : '24',
     reminders: {
